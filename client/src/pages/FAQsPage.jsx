@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { getCategories, getFAQs, getFAQsByCategory, upvoteFAQ } from '../services/api';
-import CommunityBoard from '../components/CommunityBoard';
+import { getCategories, getFAQs, getFAQsByCategory, upvoteFAQ, pinFaq, getPins, toggleBookmark, getCategoryContributors } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useToast } from '../components/ToastProvider';
+import CommunityBoard from '../components/CommunityBoard';
 
 const PAGE_SIZE = 10;
 
@@ -46,6 +46,7 @@ function FAQsPage() {
   const { user } = useAuth();
 
   const [categories, setCategories] = useState([]);
+  const [recentCategories, setRecentCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [categoryFAQs, setCategoryFAQs] = useState([]);
   const [faqPage, setFaqPage] = useState(1);
@@ -56,11 +57,38 @@ function FAQsPage() {
   const [searchPage, setSearchPage] = useState(1);
   const [searchTotal, setSearchTotal] = useState(0);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [allFAQs, setAllFAQs] = useState([]);
+  const [pinnedFAQs, setPinnedFAQs] = useState([]);
+  const [overview, setOverview] = useState(null);
+  const [categoryContributors, setCategoryContributors] = useState([]);
+  const [categoryContributorsLoading, setCategoryContributorsLoading] = useState(false);
 
   // Load initial data
   useEffect(() => {
     loadCategories();
+    loadAllFAQs();
+    loadPinnedFAQs();
+    loadOverview();
   }, []);
+
+  const loadPinnedFAQs = async () => {
+    try {
+      const res = await getFAQs({ pinned: 'true', limit: 100 });
+      setPinnedFAQs(res.data?.faqs || []);
+    } catch (err) {
+      console.error('Failed to load pinned FAQs:', err);
+    }
+  };
+
+  const loadOverview = async () => {
+    try {
+      const res = await getPins();
+      const ov = res.data?.find(p => p.type === 'overview');
+      if (ov) setOverview(ov);
+    } catch (err) {
+      console.error('Failed to load overview:', err);
+    }
+  };
 
   // When category changes, load its FAQs
   useEffect(() => {
@@ -69,12 +97,73 @@ function FAQsPage() {
     }
   }, [selectedCategory]);
 
+  useEffect(() => {
+    if (!selectedCategory) {
+      setCategoryContributors([]);
+      return;
+    }
+
+    const fetchContributors = async () => {
+      setCategoryContributorsLoading(true);
+      try {
+        const res = await getCategoryContributors(selectedCategory.tag);
+        setCategoryContributors(res.data || []);
+      } catch (err) {
+        console.error('Failed to load category contributors:', err);
+      } finally {
+        setCategoryContributorsLoading(false);
+      }
+    };
+
+    fetchContributors();
+  }, [selectedCategory]);
+
   const loadCategories = async () => {
     try {
+      // 1. Fetch standard, unfiltered categories for the top bevels
       const res = await getCategories();
-      setCategories(res.data);
+      const rawCategories = res.data || [];
+      
+      const ALLOWED_CATEGORIES = [
+        { tag: 'about-the-internship', name: 'About the internship' },
+        { tag: 'selection-offer-letter-and-cer', name: 'Selection offer letter and Certificate' },
+        { tag: 'noc-no-objection-certificate', name: 'NOC Certificate' },
+        { tag: 'timing-and-dates', name: 'Timing & Date' },
+        { tag: 'work-mentorship-and-projects', name: 'Work Mentorship & Project' },
+        { tag: 'certificate', name: 'Certificate' }
+      ];
+
+      const filtered = ALLOWED_CATEGORIES.map(allowed => {
+        const matched = rawCategories.find(c => c.tag === allowed.tag);
+        return {
+          ...matched,
+          tag: allowed.tag,
+          name: allowed.name,
+          _id: matched?._id || allowed.tag,
+          id: matched?._id || allowed.tag,
+          count: matched?.count || 0
+        };
+      }).filter(c => c.count > 0);
+
+      setCategories(filtered);
+
+      // 2. Fetch recent 7-day viewed categories exclusively for the "This Week" sidebar
+      const resRecent = await getCategories({ recent: true });
+      setRecentCategories(resRecent.data || []);
     } catch (err) {
       console.error('Failed to load categories:', err);
+    }
+  };
+
+  const loadAllFAQs = async () => {
+    try {
+      setLoading(true);
+      const res = await getFAQs({ page: 1, limit: 20 });
+      setAllFAQs(res.data?.faqs || res.data || []);
+    } catch (err) {
+      console.error('Failed to load all FAQs:', err);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -100,7 +189,7 @@ function FAQsPage() {
     }
     setSearchLoading(true);
     try {
-      const res = await getFAQs({ q: searchQuery, page, limit: PAGE_SIZE });
+      const res = await getFAQs({ search: searchQuery, page, pageSize: PAGE_SIZE });
       setSearchResults(res.data.faqs);
       setSearchTotal(res.data.pagination?.total || 0);
       setSearchPage(page);
@@ -125,14 +214,32 @@ function FAQsPage() {
         f._id === faqId ? { ...f, upvotes: res.data.upvotes } : f
       );
       setCategoryFAQs(updateFAQ);
+      setPinnedFAQs(updateFAQ);
       if (searchResults) setSearchResults(updateFAQ(searchResults));
+      if (allFAQs) setAllFAQs(updateFAQ(allFAQs));
     } catch (err) {
-      console.error('Upvote failed:', err);
+      // silently fail
+    }
+  };
+
+  const handlePin = async (faqId, currentlyPinned) => {
+    if (!user || user.role !== 'admin') return;
+    try {
+      await pinFaq(faqId);
+      const updateFAQ = (faqs) => faqs.map(f =>
+        f._id === faqId ? { ...f, pinned: !currentlyPinned } : f
+      );
+      setCategoryFAQs(updateFAQ);
+      if (searchResults) setSearchResults(updateFAQ(searchResults));
+      if (allFAQs) setAllFAQs(updateFAQ(allFAQs));
+      loadPinnedFAQs();
+    } catch (err) {
+      // silently fail
     }
   };
 
   const selectCategory = (cat) => {
-    if (selectedCategory?.id === cat.id) {
+    if (selectedCategory?.tag === cat.tag) {
       setSelectedCategory(null);
       setCategoryFAQs([]);
     } else {
@@ -144,238 +251,435 @@ function FAQsPage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-slate-900 mb-1">Knowledge Base</h1>
-        <p className="text-slate-500">Find answers by topic or search keywords</p>
-      </div>
-
-      {/* Search */}
-      <form onSubmit={handleSearch} className="mb-10">
-        <div className="relative max-w-2xl">
-          <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-            <svg className="h-5 w-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-          </div>
-          <input
-            type="text"
-            className="input pl-12 py-3 text-base shadow-sm"
-            placeholder="Search FAQs by keyword or topic..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (!e.target.value) { setSearchResults(null); }
-            }}
-          />
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
+      {/* Category pills — search lives in sidebar */}
+      {categories.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mb-5">
+          <button
+            onClick={() => { setSelectedCategory(null); setSearchResults(null); setSearchQuery(''); }}
+            className={`px-2 py-1 rounded-full text-xs font-medium transition-colors ${
+              !selectedCategory && !searchResults
+                ? 'bg-primary-600 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            All
+          </button>
+          {categories.map(cat => (
+            <button
+              key={cat._id || cat.tag}
+              onClick={() => selectCategory(cat)}
+              className={`px-2 py-1 rounded-full text-xs font-medium transition-colors ${
+                selectedCategory?.tag === cat.tag
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {cat.name}
+            </button>
+          ))}
         </div>
-      </form>
-
-      {/* Search Results */}
-      {searchResults !== null && (
-        <section className="mb-10">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-slate-900">
-              Search results for "{searchQuery}"
-              <span className="font-normal text-slate-400 text-sm ml-2">({searchResults.length} found)</span>
-            </h2>
-            <button onClick={clearSearch} className="btn-ghost text-sm text-slate-500">Clear</button>
-          </div>
-          {searchResults.length === 0 ? (
-            <p className="text-slate-400 text-center py-8">No FAQs found matching your search.</p>
-          ) : (
-            <>
-              <div className="space-y-3">
-                {searchResults.map(faq => (
-                  <FAQItem key={faq._id} faq={faq} onUpvote={handleUpvote} user={user} />
-                ))}
-              </div>
-              <Pagination
-                page={searchPage}
-                totalPages={Math.ceil(searchTotal / PAGE_SIZE)}
-                onPage={(p) => handleSearch(null, p)}
-              />
-            </>
-          )}
-        </section>
       )}
 
-      {/* Main content — right panel */}
-      {searchResults === null && (
-        <div className="flex gap-10">
-          {/* ── Left: Main content ── */}
-          <div className="flex-1 min-w-0">
+      {/* Main content */}
+      <div className="flex gap-8 lg:gap-10">
+        {/* ── Left Sidebar: Platform Overview ── */}
+        <aside className="w-60 shrink-0 hidden md:block">
+          <div className="sticky top-20 flex flex-col gap-3 select-none px-1">
+            <div className="flex items-center gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="w-6 h-6 bg-emerald-100 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 rounded flex items-center justify-center font-bold">
+                ℹ️
+              </div>
+              <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                Overview
+              </h2>
+            </div>
+            
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed whitespace-pre-wrap mt-1">
+              {overview?.content || 'Grantha is your student-driven community knowledge base. Search existing resolved FAQs first before raising new queries. Help peers by answering open queries in the forum!'}
+            </p>
 
-            {/* Selected Category FAQs */}
-            {selectedCategory ? (
-              <section>
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-semibold text-slate-900">
-                    {selectedCategory.name}
-                    <span className="font-normal text-slate-400 text-sm ml-2">({faqTotal} FAQs)</span>
-                  </h2>
-                  <button onClick={() => setSelectedCategory(null)} className="btn-ghost text-sm text-slate-500">
-                    ✕ Back to all
-                  </button>
-                </div>
-                {loading ? (
-                  <div className="flex justify-center py-10"><div className="spinner" /></div>
-                ) : (
-                  <>
-                    <div className="space-y-3">
-                      {categoryFAQs.map(faq => (
-                        <FAQItem key={faq._id} faq={faq} onUpvote={handleUpvote} user={user} />
-                      ))}
+            <div className="mt-1 pt-3 border-t border-slate-200 dark:border-slate-800 text-[10px] text-slate-400 dark:text-slate-500 space-y-2 select-none">
+              <div className="flex items-center gap-2">
+                <span>📚</span>
+                <span>Self-serve platform</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span>🤝</span>
+                <span>Collaborative learning</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span>💡</span>
+                <span>Verified student answers</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* ── Left/Center: Community Board + FAQs OR Search Results ── */}
+        <div className="flex-1 min-w-0">
+          {searchResults === null ? (
+            <>
+              {!selectedCategory && <CommunityBoard />}
+
+              {/* Pinned FAQs isolated section under Announcements */}
+              {pinnedFAQs.length > 0 && (
+                <div className="mb-8">
+                  <div className="flex items-center gap-2 mb-3 select-none">
+                    <div className="w-6 h-6 bg-amber-100 dark:bg-amber-950/40 rounded flex items-center justify-center text-amber-600 dark:text-amber-400">
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="12" y1="17" x2="12" y2="22"></line>
+                        <path d="M5 17h14v-1.76a2 2 0 0 0-.44-1.24l-2.33-2.9A3 3 0 0 1 15.56 9.3V5a2 2 0 0 0-2-2h-3.12a2 2 0 0 0-2 2v4.3a3 3 0 0 1-.67 1.8l-2.33 2.9a2 2 0 0 0-.44 1.24Z"></path>
+                      </svg>
                     </div>
+                    <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                      Pinned FAQs
+                    </h2>
+                  </div>
+                  <div className="space-y-3 bg-amber-50/20 dark:bg-amber-950/5 border border-amber-200/40 dark:border-amber-900/10 p-4 rounded-2xl">
+                    {pinnedFAQs.map(faq => (
+                      <FAQItem key={faq._id} faq={faq} onUpvote={handleUpvote} onPin={handlePin} user={user} />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* No category selected — show all FAQs */}
+              {!selectedCategory && (
+                <section>
+                  {loading ? (
+                    <div className="flex justify-center py-10"><div className="spinner" /></div>
+                  ) : (
+                    <div className="space-y-3">
+                      {/* Unpinned FAQs */}
+                      {allFAQs.filter(faq => !faq.pinned).map(faq => (
+                        <FAQItem key={faq._id} faq={faq} onUpvote={handleUpvote} onPin={handlePin} user={user} />
+                      ))}
+                      {allFAQs.filter(faq => !faq.pinned).length === 0 && (
+                        <p className="text-slate-400 text-sm py-8 text-center">No FAQs yet. Be the first to add one!</p>
+                      )}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Category selected — show filtered FAQs */}
+              {selectedCategory && (
+                <section>
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-lg font-semibold text-slate-900">
+                      {selectedCategory.name}
+                      <span className="font-normal text-slate-400 text-sm ml-2">({faqTotal} FAQs)</span>
+                    </h2>
+                    <button onClick={() => setSelectedCategory(null)} className="btn-ghost text-sm text-slate-500">
+                      ✕ Back to all
+                    </button>
+                  </div>
+                  {loading ? (
+                    <div className="flex justify-center py-10"><div className="spinner" /></div>
+                  ) : (
+                    <div className="space-y-3">
+                      {/* Unpinned category FAQs */}
+                      {categoryFAQs.filter(faq => !faq.pinned).map(faq => (
+                        <FAQItem key={faq._id} faq={faq} onUpvote={handleUpvote} onPin={handlePin} user={user} />
+                      ))}
+                      {categoryFAQs.filter(faq => !faq.pinned).length === 0 && (
+                        <p className="text-slate-400 text-sm py-8 text-center">No FAQs in this topic yet.</p>
+                      )}
+                    </div>
+                  )}
+                  {faqTotal > PAGE_SIZE && (
                     <Pagination
                       page={faqPage}
                       totalPages={Math.ceil(faqTotal / PAGE_SIZE)}
                       onPage={(p) => loadCategoryFAQs(selectedCategory.tag, p)}
                     />
-                  </>
-                )}
-              </section>
-            ) : (
-              <>
-                {/* Community Board — pinned FAQs, announcements, overview */}
-                <CommunityBoard />
+                  )}
+                </section>
+              )}
+            </>
+          ) : (
+            /* ── Search Results (replaces central content) ── */
+            <section>
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-slate-900">
+                  Search results for "{searchQuery}"
+                  <span className="font-normal text-slate-400 text-sm ml-2">({searchTotal} found)</span>
+                </h2>
+                <button onClick={clearSearch} className="btn-ghost text-sm text-slate-500">✕ Clear search</button>
+              </div>
+              {searchLoading ? (
+                <div className="flex justify-center py-10"><div className="spinner" /></div>
+              ) : searchResults.length === 0 ? (
+                <p className="text-slate-400 text-center py-8">No FAQs found matching your search.</p>
+              ) : (
+                <div className="space-y-3">
+                  {searchResults.map(faq => (
+                    <FAQItem key={faq._id} faq={faq} onUpvote={handleUpvote} onPin={handlePin} user={user} />
+                  ))}
+                </div>
+              )}
+              {searchTotal > PAGE_SIZE && (
+                <Pagination
+                  page={searchPage}
+                  totalPages={Math.ceil(searchTotal / PAGE_SIZE)}
+                  onPage={(p) => handleSearch(null, p)}
+                />
+              )}
+            </section>
+          )}
+        </div>
 
-                {/* Hero section */}
-                <div className="text-center py-10 px-4 mb-6">
-                  <div className="inline-flex items-center gap-2 bg-primary-50 text-primary-700 text-xs font-semibold px-3 py-1.5 rounded-full mb-4">
-                    <span>📚</span>
-                    <span>{categories.reduce((s, c) => s + c.count, 0)} FAQs across {categories.length} topics</span>
+        {/* ── Right: Categories sidebar with search ── */}
+        <aside className="w-56 shrink-0">
+          <div className="sticky top-6">
+            {/* Search inside sidebar */}
+            <form onSubmit={e => { e.preventDefault(); handleSearch(null, 1); }} className="mb-4">
+              <div className="relative">
+                <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
+                  <svg className="h-3.5 w-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                </div>
+                <input
+                  type="text"
+                  className="input pl-8 py-1.5 text-xs"
+                  placeholder="Search..."
+                  value={searchQuery}
+                  onChange={e => {
+                    setSearchQuery(e.target.value);
+                    if (!e.target.value) setSearchResults(null);
+                  }}
+                />
+              </div>
+            </form>
+
+            <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">This Week</h3>
+            <div className="space-y-0.5">
+              {recentCategories.map(cat => (
+                <button
+                  key={cat.id || cat._id || cat.tag}
+                  onClick={() => selectCategory(cat)}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-all ${
+                    selectedCategory?.tag === cat.tag
+                      ? 'bg-primary-100 text-primary-700 font-semibold'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-1">
+                    <span className="truncate">{cat.name}</span>
+                    <span className={`text-xs shrink-0 ${
+                      selectedCategory?.tag === cat.tag ? 'text-primary-500' : 'text-slate-400'
+                    }`}>
+                      {cat.count}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {selectedCategory && (
+              <div className="mt-6 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3 flex items-center gap-1.5">
+                  <span>🏆</span> Top Contributors
+                </h4>
+                {categoryContributorsLoading ? (
+                  <div className="flex justify-center py-4">
+                    <div className="w-5 h-5 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" />
                   </div>
-                  <h2 className="text-2xl font-bold text-slate-900 mb-2">
-                    Find answers, instantly
-                  </h2>
-                  <p className="text-slate-500 text-sm mb-6 max-w-md mx-auto">
-                    Can't find what you're looking for? Use the chat assistant below — it searches the entire knowledge base for you.
-                  </p>
-                  {/* Quick topic pills */}
-                  <div className="flex flex-wrap justify-center gap-2 mb-4">
-                    {categories.slice(0, 6).map(cat => (
-                      <button
-                        key={cat.id}
-                        onClick={() => selectCategory(cat)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 hover:border-primary-300 hover:bg-primary-50 text-slate-600 hover:text-primary-700 text-sm rounded-full transition-all shadow-sm"
-                      >
-                        <span>{cat.name}</span>
-                        <span className="text-xs text-slate-400">{cat.count}</span>
-                      </button>
+                ) : categoryContributors.length === 0 ? (
+                  <p className="text-slate-400 text-[11px] leading-relaxed">No contributors for this category yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {categoryContributors.map((contrib, idx) => (
+                      <div key={contrib._id} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-100 dark:border-slate-800/60">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`text-xs font-bold ${idx === 0 ? 'text-amber-500' : idx === 1 ? 'text-slate-400' : 'text-amber-700'}`}>
+                            #{idx + 1}
+                          </span>
+                          <span className="text-xs font-medium text-slate-700 dark:text-slate-350 truncate">
+                            {contrib.name}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-semibold text-primary-600 dark:text-primary-400 shrink-0">
+                          {contrib.reputation} rep
+                        </span>
+                      </div>
                     ))}
                   </div>
-                  <Link to="/wiki" className="inline-flex items-center gap-1.5 text-sm text-primary-600 hover:text-primary-700 font-medium transition-colors">
-                    Browse all FAQs in the Wiki →
-                  </Link>
-                </div>
-              </>
+                )}
+              </div>
             )}
           </div>
-
-          {/* ── Right: Categories sidebar ── */}
-          <aside className="w-56 shrink-0">
-            <div className="sticky top-6">
-              <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3">Topics</h3>
-              <div className="space-y-0.5">
-                {[...categories].sort((a, b) => b.count - a.count).map(cat => (
-                  <button
-                    key={cat.id}
-                    onClick={() => selectCategory(cat)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-all ${
-                      selectedCategory?.id === cat.id
-                        ? 'bg-primary-100 text-primary-700 font-semibold'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                    }`}
-                  >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate">{cat.name}</span>
-                      <span className={`text-xs shrink-0 ${
-                        selectedCategory?.id === cat.id ? 'text-primary-500' : 'text-slate-400'
-                      }`}>
-                        {cat.count}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </aside>
-        </div>
-      )}
+        </aside>
+      </div>
     </div>
   );
 }
 
 // FAQ Item — used in lists
-function FAQItem({ faq, onUpvote, user, compact = false }) {
+function FAQItem({ faq, onUpvote, onPin, user, compact = false }) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const { setBookmarks } = useAuth();
+  const toast = useToast();
+
+  const isBookmarked = user?.bookmarks?.includes(faq._id);
+
+  const handleBookmarkToggle = async () => {
+    if (!user) {
+      toast.info('Please sign in to save FAQs.');
+      return;
+    }
+    try {
+      const res = await toggleBookmark(faq._id);
+      setBookmarks(res.data.bookmarks);
+      toast.success(isBookmarked ? 'Removed from saved FAQs' : 'Saved to bookmarks');
+    } catch (err) {
+      toast.error('Failed to update bookmark');
+    }
+  };
 
   return (
     <div
-      className={`card group transition-all duration-200 cursor-pointer ${
-        isExpanded ? 'ring-2 ring-primary-200 bg-slate-50/50 shadow-sm' : 'hover:border-primary-300 hover:shadow-sm'
-      } ${compact ? 'py-4' : ''}`}
+      className={`card group transition-all duration-200 cursor-pointer border-slate-100/75 hover:border-primary-300/80 dark:border-slate-800/80 dark:hover:border-primary-500/80 ${
+        isExpanded ? 'ring-2 ring-primary-100 bg-slate-50/50 shadow-sm' : 'hover:shadow-sm'
+      } ${compact ? 'py-3' : ''}`}
       onClick={() => setIsExpanded(!isExpanded)}
     >
-      <div className="flex gap-3">
-        <div className="flex-1 min-w-0">
-          <p className={`font-semibold text-slate-900 ${compact ? 'text-sm' : ''} flex items-center gap-2`}>
+      <div className="flex flex-col">
+        {/* Header Question Row */}
+        <div className="flex items-start justify-between gap-3">
+          <p className={`font-semibold text-slate-900 dark:text-slate-100 ${compact ? 'text-sm' : ''} flex items-center gap-2`}>
+            {faq.pinned && <span className="text-amber-500 text-xs font-bold">📌</span>}
             {faq.title}
           </p>
           
-          <div
-            className={`transition-all duration-300 overflow-hidden ${
-              isExpanded ? 'max-h-[500px] mt-2' : compact ? 'max-h-0' : 'max-h-12 mt-1'
-            }`}
-          >
-            <p className={`text-sm text-slate-600 ${isExpanded ? 'whitespace-pre-line' : 'line-clamp-2'}`}>
-              {faq.finalAnswer}
-            </p>
+          {/* Expand Indicator */}
+          <div className="flex items-center shrink-0 self-start pt-1 text-slate-400 dark:text-slate-600">
+            <svg
+              className={`w-4 h-4 transition-transform duration-200 ${
+                isExpanded ? 'rotate-180 text-primary-500' : 'group-hover:text-slate-650 dark:group-hover:text-slate-400'
+              }`}
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+            </svg>
           </div>
-
-          {faq.tags && faq.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-2">
-              {faq.tags.slice(0, 3).map(tag => (
-                <span
-                  key={tag}
-                  className="badge badge-gray text-xs"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  #{tag}
-                </span>
-              ))}
-            </div>
-          )}
+        </div>
+        
+        {/* Expanded Answer */}
+        <div
+          className={`transition-all duration-300 overflow-hidden ${
+            isExpanded ? 'max-h-[1000px] mt-3' : 'max-h-0'
+          }`}
+        >
+          <p className="text-sm text-slate-650 dark:text-slate-350 whitespace-pre-line leading-relaxed pb-1">
+            {faq.finalAnswer}
+          </p>
         </div>
 
-        <div className="flex flex-col items-center gap-3 text-slate-400 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
-          <div className="flex flex-col items-center gap-1">
-            <button
-              onClick={() => onUpvote(faq._id)}
-              disabled={!user}
-              className="hover:text-primary-600 transition-colors disabled:cursor-not-allowed"
-              title={user ? 'Upvote' : 'Sign in to upvote'}
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15l7-7 7 7" />
-              </svg>
-            </button>
-            <span className="text-sm font-medium text-slate-600">{faq.upvotes}</span>
+        {/* Bottom Actions Row - Tags on Left, Horizontal Actions on Right */}
+        <div className="flex items-center justify-between mt-3.5 pt-2.5 border-t border-slate-100/40 dark:border-slate-800/40" onClick={(e) => e.stopPropagation()}>
+          {/* Tags */}
+          <div className="flex flex-wrap gap-1">
+            {faq.tags && faq.tags.slice(0, 3).map(tag => (
+              <span
+                key={tag}
+                className="badge badge-gray text-[10px] md:text-xs"
+              >
+                #{tag}
+              </span>
+            ))}
           </div>
 
-          {/* Expand icon indicator */}
-          <svg
-            className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
-              isExpanded ? 'rotate-180 text-primary-500' : 'group-hover:text-slate-600'
-            }`}
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          </svg>
+          {/* Horizontal Actions Toolbar */}
+          <div className="flex items-center gap-4 text-slate-400 dark:text-slate-550 shrink-0 select-none">
+            
+            {/* Upvotes */}
+            <div className="flex items-center gap-1">
+              {user?.role === 'admin' ? (
+                <div className="text-slate-400 flex items-center gap-1 select-none" title="Admins cannot upvote FAQs">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
+                  </svg>
+                </div>
+              ) : (
+                <button
+                  onClick={() => onUpvote(faq._id)}
+                  disabled={!user}
+                  className="hover:text-primary-600 transition-colors disabled:cursor-not-allowed"
+                  title={user ? 'Upvote' : 'Sign in to upvote'}
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
+                  </svg>
+                </button>
+              )}
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">{faq.upvotes}</span>
+            </div>
+
+            {/* Bookmark */}
+            {user?.role !== 'admin' && (
+              <button
+                onClick={handleBookmarkToggle}
+                className={`hover:text-primary-600 transition-colors ${
+                  isBookmarked ? 'text-primary-600' : 'text-slate-350 dark:text-slate-500'
+                }`}
+                title={user ? (isBookmarked ? 'Remove bookmark' : 'Bookmark FAQ') : 'Sign in to bookmark'}
+              >
+                <svg
+                  className="w-4 h-4"
+                  fill={isBookmarked ? 'currentColor' : 'none'}
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  strokeWidth="2"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M17.593 3.322c1.1.128 1.907 1.077 1.907 2.185V21L12 17.25 4.5 21V5.507c0-1.108.806-2.057 1.907-2.185a48.507 48.507 0 0111.186 0z"
+                  />
+                </svg>
+              </button>
+            )}
+
+            {/* Share */}
+            <button
+              type="button"
+              onClick={async (e) => {
+                const url = `${window.location.origin}/wiki?highlight=${faq._id}`;
+                try {
+                  await navigator.clipboard.writeText(url);
+                  toast.success('📋 Share link copied to clipboard!');
+                } catch (err) {
+                  toast.error('Failed to copy link');
+                }
+              }}
+              className="hover:text-primary-600 text-slate-350 dark:text-slate-500 transition-colors"
+              title="Share FAQ"
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M8.684 10.742l5.474-3.285M8.684 13.258l5.474 3.285M19 6.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zm0 11a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM7 12a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
+              </svg>
+            </button>
+
+            {/* Admin Pin */}
+            {user?.role === 'admin' && (
+              <button
+                onClick={() => onPin(faq._id, !!faq.pinned)}
+                className={`hover:text-amber-500 transition-colors ${faq.pinned ? 'text-amber-500' : ''}`}
+                title={faq.pinned ? 'Unpin FAQ' : 'Pin FAQ'}
+              >
+                <svg className="w-4 h-4" fill={faq.pinned ? 'currentColor' : 'none'} stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="17" x2="12" y2="22"></line>
+                  <path d="M5 17h14v-1.76a2 2 0 0 0-.44-1.24l-2.33-2.9A3 3 0 0 1 15.56 9.3V5a2 2 0 0 0-2-2h-3.12a2 2 0 0 0-2 2v4.3a3 3 0 0 1-.67 1.8l-2.33 2.9a2 2 0 0 0-.44 1.24Z"></path>
+                </svg>
+              </button>
+            )}
+
+          </div>
         </div>
       </div>
     </div>

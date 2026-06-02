@@ -113,7 +113,13 @@ exports.getQueryById = async (req, res) => {
     });
     scoredAnswers.sort((a, b) => b.confidenceScore - a.confidenceScore);
 
-    res.json({ query, answers: scoredAnswers });
+    const acceptedAnswerDoc = answers.find(a => a.isAccepted);
+    const queryObj = {
+      ...query.toObject(),
+      acceptedAnswer: acceptedAnswerDoc ? acceptedAnswerDoc.toObject() : null
+    };
+
+    res.json({ query: queryObj, answers: scoredAnswers });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch query' });
   }
@@ -122,12 +128,15 @@ exports.getQueryById = async (req, res) => {
 // Create a new query with 24hr SLA
 exports.createQuery = async (req, res) => {
   try {
-    const { title, description, tags } = req.body;
+    const { title, description, tags, taggedUsers } = req.body;
     if (req.user.role === 'admin') {
       return res.status(403).json({ error: 'Admins cannot raise queries' });
     }
     if (!title || !description) {
       return res.status(400).json({ error: 'Title and description are required' });
+    }
+    if (taggedUsers && Array.isArray(taggedUsers) && taggedUsers.length > 2) {
+      return res.status(400).json({ error: 'You are allowed to tag a maximum of 2 contributors' });
     }
 
     // Cooldown: max 3 queries per 24 hours
@@ -151,15 +160,41 @@ exports.createQuery = async (req, res) => {
       });
     }
 
-    //Reject if this query is clearly a duplicate of an already-answered question
+    // Reject if this query is clearly a duplicate of an already-answered question
     const { jaccardSimilarity } = require('./searchController');
-    const rawQueries = await Query.find({ status: { $ne: 'closed' }, deletedAt: null })
-      .select('_id title description').lean();
+
+    // Lexical pre-filtering using text search index to restrict candidate pool to at most 30 items
+    let rawQueries = [];
+    try {
+      rawQueries = await Query.find({
+        status: { $ne: 'closed' },
+        deletedAt: null,
+        $text: { $search: title }
+      })
+      .select('_id title description')
+      .limit(30)
+      .lean();
+    } catch (err) {
+      // Safe fallback if index is not ready or text search fails
+      rawQueries = await Query.find({ status: { $ne: 'closed' }, deletedAt: null })
+        .select('_id title description')
+        .limit(100)
+        .lean();
+    }
+
     for (const q of rawQueries) {
       const sim = jaccardSimilarity(title, q.title);
       if (sim >= 0.85) {
         const acceptedAnswer = await Answer.findOne({ queryId: q._id, isAccepted: true })
           .select('_id content upvotes').lean();
+        
+        // Deduct duplicate penalty
+        const userDoc = await User.findById(req.user._id);
+        if (userDoc) {
+          userDoc.reputation = Math.max(0, userDoc.reputation - 2);
+          await userDoc.save();
+        }
+
         return res.status(409).json({
           error: 'This question already has an accepted answer in the community',
           duplicateQueryId: q._id,
@@ -171,12 +206,35 @@ exports.createQuery = async (req, res) => {
       }
     }
 
-    // Reject duplicates against resolved FAQs (title Jaccard ≥ 0.80)
-    const allFaqs = await FAQ.find({ status: 'resolved', deletedAt: null })
-      .select('_id title finalAnswer').lean();
+    // Reject duplicates against resolved FAQs (title Jaccard ≥ 0.80) using lexical pre-filtering
+    let allFaqs = [];
+    try {
+      allFaqs = await FAQ.find({
+        status: 'resolved',
+        deletedAt: null,
+        $text: { $search: title }
+      })
+      .select('_id title finalAnswer')
+      .limit(30)
+      .lean();
+    } catch (err) {
+      // Safe fallback
+      allFaqs = await FAQ.find({ status: 'resolved', deletedAt: null })
+        .select('_id title finalAnswer')
+        .limit(100)
+        .lean();
+    }
+
     for (const faq of allFaqs) {
       const sim = jaccardSimilarity(title, faq.title);
       if (sim >= 0.80) {
+        // Deduct duplicate penalty
+        const userDoc = await User.findById(req.user._id);
+        if (userDoc) {
+          userDoc.reputation = Math.max(0, userDoc.reputation - 2);
+          await userDoc.save();
+        }
+
         return res.status(409).json({
           error: 'This question is already answered in the FAQ knowledge base',
           duplicateQueryId: null,
@@ -196,7 +254,8 @@ exports.createQuery = async (req, res) => {
       tags: (tags || []).map(t => t.toLowerCase().trim()),
       createdBy: req.user._id,
       status: 'open',
-      expiresAt
+      expiresAt,
+      taggedUsers: taggedUsers || []
     });
 
     await query.populate('createdBy', 'name reputation');
@@ -205,6 +264,14 @@ exports.createQuery = async (req, res) => {
     await User.findByIdAndUpdate(req.user._id, {
       $push: { recentQueryTimestamps: { $each: [new Date()], $slice: -3 } }
     });
+
+    // Notify matching growing contributors (< 100 reputation) who answer matching tags
+    const { notifyTieredContributors, notifyTaggedUsers } = require('../services/notificationService');
+    notifyTieredContributors(query, false).catch(err => console.error('Failed to notify growing contributors:', err));
+
+    if (taggedUsers && taggedUsers.length > 0) {
+      notifyTaggedUsers(query, taggedUsers).catch(err => console.error('Failed to notify tagged users:', err));
+    }
 
     res.status(201).json({ message: 'Query raised successfully', query });
   } catch (error) {
@@ -219,7 +286,7 @@ exports.claimQuery = async (req, res) => {
     const query = await Query.findById(req.params.id);
     if (!query) return res.status(404).json({ error: 'Query not found' });
     if (query.status === 'closed') return res.status(400).json({ error: 'This query is closed' });
-    if (query.createdBy.toString() === req.user._id.toString()) {
+    if (query.createdBy && query.createdBy.toString() === req.user._id.toString()) {
       return res.status(400).json({ error: 'You cannot claim your own query' });
     }
     if (query.assignedTo && query.assignedTo.toString() !== req.user._id.toString()) {
@@ -242,6 +309,20 @@ exports.claimQuery = async (req, res) => {
 
     // Atomic claim: fail if already claimed by someone else (prevents race condition)
     const freshSla = query.expiresAt < new Date();
+    
+    const setFields = {
+      assignedTo: req.user._id,
+      claimedAt: new Date(),
+      status: 'claimed'
+    };
+    
+    if (freshSla) {
+      setFields.expiresAt = new Date(Date.now() + SLA_24HR);
+      if (!query.escalatedAt) {
+        setFields.escalatedAt = new Date();
+      }
+    }
+
     const claimed = await Query.findOneAndUpdate(
       {
         _id: query._id,
@@ -249,14 +330,8 @@ exports.claimQuery = async (req, res) => {
         status: { $in: ['open', 'claimed'] }
       },
       {
-        $set: {
-          assignedTo: req.user._id,
-          claimedAt: new Date(),
-          status: 'claimed',
-          ...(freshSla ? { expiresAt: new Date(Date.now() + SLA_24HR) } : {})
-        },
-        ...(freshSla ? { $inc: { escalationCount: 1 } } : {}),
-        ...(freshSla && !query.escalatedAt ? { $set: { escalatedAt: new Date() } } : {})
+        $set: setFields,
+        ...(freshSla ? { $inc: { escalationCount: 1 } } : {})
       },
       { new: true }
     );
@@ -296,6 +371,14 @@ exports.unclaimQuery = async (req, res) => {
     query.claimedAt = null;
     query.status = 'open';
     query.expiresAt = new Date(Date.now() + SLA_24HR);
+    query.skipCount = (query.skipCount || 0) + 1;
+
+    // Direct Admin Escalation if skipped 3 or more times
+    if (query.skipCount >= 3) {
+      const { notifyAdminsOfEscalatedQuery } = require('../services/notificationService');
+      notifyAdminsOfEscalatedQuery(query).catch(err => console.error('Failed to notify admins of skipped query:', err));
+    }
+
     await query.save();
 
     const populated = await Query.findById(query._id)
@@ -321,7 +404,7 @@ exports.takeQuery = async (req, res) => {
       return res.status(404).json({ error: 'No open queries available for assignment' });
     }
 
-    if (query.createdBy.toString() === req.user._id.toString()) {
+    if (query.createdBy && query.createdBy.toString() === req.user._id.toString()) {
       return res.status(400).json({ error: 'You cannot take your own query' });
     }
     query.assignedTo = req.user._id;
@@ -450,5 +533,37 @@ exports.getCommunityCandidates = async (req, res) => {
     res.json({ candidates, threshold });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch community candidates' });
+  }
+};
+
+// Toggle facing count on a query ("I am facing this issue as well")
+exports.toggleFacing = async (req, res) => {
+  try {
+    const query = await Query.findById(req.params.id);
+    if (!query) return res.status(404).json({ error: 'Query not found' });
+    if (query.status === 'closed') {
+      return res.status(400).json({ error: 'Cannot toggle facing on a closed query' });
+    }
+
+    const userId = req.user._id;
+    if (query.createdBy.toString() === userId.toString()) {
+      return res.status(400).json({ error: 'You cannot toggle facing on your own query' });
+    }
+
+    const hasFaced = query.facingUsers.some(id => id.toString() === userId.toString());
+
+    if (hasFaced) {
+      query.facingUsers = query.facingUsers.filter(id => id.toString() !== userId.toString());
+      query.facingCount = Math.max(0, query.facingCount - 1);
+    } else {
+      query.facingUsers.push(userId);
+      query.facingCount += 1;
+    }
+
+    await query.save();
+    res.json({ facingCount: query.facingCount, facingUsers: query.facingUsers });
+  } catch (error) {
+    console.error('Toggle facing error:', error);
+    res.status(500).json({ error: 'Failed to update facing status' });
   }
 };

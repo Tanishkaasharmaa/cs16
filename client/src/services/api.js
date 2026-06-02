@@ -58,12 +58,16 @@ export const resetPassword = (token, password) => api.post('/api/auth/reset-pass
 export const resendVerification = () => api.post('/api/auth/resend-verification', {});
 
 // Users
-export const getCurrentUser = () => api.get('/api/users/me');
-export const updateProfile = (data) => api.patch('/api/users/me', data);
-export const fetchUserProfile = () => api.get('/api/users/me');
+export const getCurrentUser = () => api.get('/api/auth/me');
+export const updateProfile = (data) => api.patch('/api/users/profile', data);
+export const fetchUserProfile = () => api.get('/api/auth/me');
 export const getUserById = (id) => api.get(`/api/users/${id}`);
 export const fetchUserStats = (id) => api.get(`/api/users/${id}/stats`);
 export const getLeaderboard = (params) => api.get('/api/users/leaderboard', params);
+export const toggleBookmark = (faqId) => api.post(`/api/users/bookmarks/${faqId}`);
+export const getBookmarks = () => api.get('/api/users/bookmarks');
+export const getLikedFAQs = () => api.get('/api/users/likes');
+export const volunteerAsResponder = () => api.post('/api/users/volunteer');
 
 // Admin: analytics
 export const getAnalytics = () => api.get('/api/admin/analytics');
@@ -77,8 +81,14 @@ export const getUsers = ({ page = 1, pageSize = 10, search = '' } = {}) =>
 export const updateUserBan = (id, isBanned) => api.patch(`/api/users/${id}/ban`, { isBanned });
 
 // Queries
-export const getQueries = ({ page = 1, pageSize = 10, status, search = '' } = {}) =>
-  api.get('/api/queries', { page, pageSize, status, search });
+export const getQueries = (params = {}) => {
+  const normalizedParams = { ...params };
+  if (params.pageSize) {
+    normalizedParams.limit = params.pageSize;
+    delete normalizedParams.pageSize;
+  }
+  return api.get('/api/queries', normalizedParams);
+};
 export const createQuery = (data) => api.post('/api/queries', data);
 export const claimQuery = (id) => api.post(`/api/queries/${id}/claim`);
 export const unclaimQuery = (id) => api.delete(`/api/queries/${id}/claim`);
@@ -96,6 +106,7 @@ export const upvoteAnswer = (answerId) => api.post(`/api/answers/${answerId}/upv
 export const acceptAnswer = (answerId) => api.post(`/api/answers/${answerId}/accept`);
 export const vetAnswer = (answerId) => api.post(`/api/answers/${answerId}/vet`);
 export const getQueryById = (id) => api.get(`/api/queries/${id}`);
+export const toggleFacingQuery = (id) => api.post(`/api/queries/${id}/facing`);
 
 // Answers
 export const postAnswer = (queryId, data) => api.post(`/api/queries/${queryId}/answers`, data);
@@ -103,8 +114,15 @@ export const voteAnswer = (answerId) => api.post(`/api/answers/${answerId}/vote`
 export const deleteAnswer = (id) => api.delete(`/api/answers/${id}`);
 
 // FAQs
-export const getFAQs = ({ page, pageSize, search, tag, category } = {}) =>
-  api.get('/api/faqs', { page, pageSize, search, tag, category });
+export const getFAQs = ({ page, pageSize, limit, search, q, tag, category, pinned } = {}) =>
+  api.get('/api/faqs', { 
+    page, 
+    limit: limit || pageSize, 
+    q: q || search, 
+    tag, 
+    category,
+    pinned
+  });
 export const getFAQById = (id) => api.get(`/api/faqs/${id}`);
 export const getFAQ = (id) => api.get(`/api/faqs/${id}`);
 export const getFAQsByCategory = (tag, params) => api.get(`/api/faqs/category/${tag}`, params);
@@ -126,6 +144,7 @@ export const getAdminFaqs = ({ page = 1, limit = 20, status, search, tag } = {})
   api.get('/api/admin/faqs', { page, limit, status, search, tag });
 
 export const patchFaq = (id, data) => api.patch(`/api/admin/faqs/${id}`, data);
+export const pinFaq = (id) => api.patch(`/api/admin/faqs/${id}/pin`);
 
 export const deleteFAQ = (id) => api.patch(`/api/admin/faqs/${id}`, { status: 'deleted' });
 
@@ -135,7 +154,8 @@ export const approveAnswer = (id) => api.post(`/api/admin/answers/${id}/approve`
 export const rejectAnswer = (id) => api.post(`/api/admin/answers/${id}/reject`);
 
 // Categories
-export const getCategories = () => api.get('/api/categories');
+export const getCategories = (params) => api.get('/api/categories', params);
+export const getCategoryContributors = (tag, params) => api.get(`/api/categories/${tag}/contributors`, params);
 
 // Search
 export const searchSimilar = (q) => api.get('/api/search/similar', { q });
@@ -143,6 +163,9 @@ export const detectTags = (text) => api.get('/api/search/detect-tags', { text })
 
 // RAG Chat
 export const ragChat = (message, sessionId) => api.post('/api/rag/chat', { message, sessionId });
+export const getChatSessions = () => api.get('/api/rag/sessions');
+export const saveChatSession = (data) => api.post('/api/rag/sessions', data);
+export const getChatSessionDetails = (id) => api.get(`/api/rag/sessions/${id}`);
 
 // Upload
 export const uploadImage = (file) => {
@@ -154,5 +177,12 @@ export const uploadImage = (file) => {
 // Admin pins
 export const getAdminPins = () => api.get('/api/admin/pins');
 export const createPin = (data) => api.post('/api/admin/pins', data);
+export const updatePin = (id, data) => api.patch(`/api/admin/pins/${id}`, data);
+export const deletePin = (id) => api.delete(`/api/admin/pins/${id}`);
+
+// Notifications
+export const getNotifications = () => api.get('/api/notifications');
+export const markNotificationRead = (id) => api.patch(`/api/notifications/${id}/read`);
+export const markAllNotificationsRead = () => api.patch('/api/notifications/read-all');
 
 export default api;

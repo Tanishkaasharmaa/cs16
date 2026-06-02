@@ -9,7 +9,7 @@ exports.getLeaderboard = async (req, res) => {
   try {
     const { limit = 20 } = req.query;
 
-    const users = await User.find({ status: 'active' })
+    const users = await User.find({ status: 'active', role: { $ne: 'admin' } })
       .select('name reputation questionsAsked answersGiven role')
       .sort({ reputation: -1 })
       .limit(parseInt(limit));
@@ -115,5 +115,73 @@ exports.getStats = async (req, res) => {
     });
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch stats' });
+  }
+};
+
+// Toggle bookmark for user
+exports.toggleBookmark = async (req, res) => {
+  try {
+    const { faqId } = req.params;
+    const user = await User.findById(req.user._id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    if (!user.bookmarks) {
+      user.bookmarks = [];
+    }
+
+    const index = user.bookmarks.indexOf(faqId);
+    if (index > -1) {
+      user.bookmarks.splice(index, 1);
+    } else {
+      user.bookmarks.push(faqId);
+    }
+
+    await user.save();
+    res.json({ message: 'Bookmarks updated successfully', bookmarks: user.bookmarks });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to update bookmarks' });
+  }
+};
+
+// Get populated bookmarks for user
+exports.getBookmarks = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).populate({
+      path: 'bookmarks',
+      match: { status: 'resolved' }
+    });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    res.json(user.bookmarks || []);
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch bookmarks' });
+  }
+};
+
+// Get resolve FAQs upvoted/liked by the user
+exports.getLikedFAQs = async (req, res) => {
+  try {
+    const faqs = await FAQ.find({
+      upvoters: req.user._id,
+      status: 'resolved',
+      deletedAt: null
+    }).select('title finalAnswer tags upvotes').lean();
+    res.json(faqs || []);
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to fetch liked FAQs' });
+  }
+};
+
+// Volunteer as responder
+exports.becomeVolunteer = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    user.isVolunteer = true;
+    await user.save();
+
+    res.json({ message: 'You are now a volunteer responder!', user });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to volunteer' });
   }
 };

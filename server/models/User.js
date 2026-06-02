@@ -38,7 +38,8 @@ const userSchema = new mongoose.Schema({
   // Gamification
   reputation: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   questionsAsked: {
     type: Number,
@@ -57,13 +58,33 @@ const userSchema = new mongoose.Schema({
     enum: ['active', 'banned'],
     default: 'active'
   },
+  isVolunteer: {
+    type: Boolean,
+    default: false
+  },
   // Notification preferences
   emailNotifications: {
     type: Boolean,
     default: true
-  }
+  },
+  bookmarks: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'FAQ'
+  }]
 }, {
-  timestamps: true
+  timestamps: true,
+  toObject: {
+    transform: function (doc, ret) {
+      delete ret.password;
+      return ret;
+    }
+  }
+});
+
+// Clamp reputation to 0 before validation checks run
+userSchema.pre('validate', function(next) {
+  if (this.reputation < 0) this.reputation = 0;
+  next();
 });
 
 // Hash password before saving

@@ -307,6 +307,13 @@ exports.deleteAnswer = async (req, res) => {
       await query.save();
     }
 
+    // Deduct garbage answer penalty (-15 rep)
+    const author = await User.findById(answer.userId);
+    if (author) {
+      author.reputation = Math.max(0, author.reputation - 15);
+      await author.save();
+    }
+
     res.json({ message: 'Answer deleted', answer });
   } catch (error) {
     res.status(500).json({ error: 'Failed to delete answer' });
@@ -329,6 +336,13 @@ exports.deleteQuery = async (req, res) => {
     query.deletedAt = new Date();
     query.status = 'closed';
     await query.save();
+
+    // Deduct garbage query penalty (-10 rep)
+    const author = await User.findById(query.createdBy);
+    if (author) {
+      author.reputation = Math.max(0, author.reputation - 10);
+      await author.save();
+    }
 
     res.json({ message: 'Query deleted', query });
   } catch (error) {
@@ -501,6 +515,13 @@ exports.rejectAnswer = async (req, res) => {
       await query.save();
     }
 
+    // Deduct garbage answer penalty (-15 rep)
+    const author = await User.findById(answer.userId);
+    if (author) {
+      author.reputation = Math.max(0, author.reputation - 15);
+      await author.save();
+    }
+
     res.json({ message: 'Answer rejected and removed', answer });
   } catch (error) {
     res.status(500).json({ error: 'Failed to reject answer' });
@@ -584,12 +605,14 @@ exports.createPin = async (req, res) => {
 
 exports.updatePin = async (req, res) => {
   try {
-    const { title, content, order } = req.body;
+    const { title, content, order, type, faqId } = req.body;
     const pin = await Pin.findById(req.params.id);
     if (!pin) return res.status(404).json({ error: 'Pin not found' });
     if (title !== undefined) pin.title = title;
     if (content !== undefined) pin.content = content;
     if (order !== undefined) pin.order = order;
+    if (type !== undefined) pin.type = type;
+    if (faqId !== undefined) pin.faqId = faqId || null;
     await pin.save();
     await pin.populate('pinnedBy', 'name');
     await pin.populate('faqId', 'title finalAnswer tags');

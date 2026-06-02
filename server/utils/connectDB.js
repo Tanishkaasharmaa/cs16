@@ -1,11 +1,22 @@
 const mongoose = require('mongoose');
 
 module.exports = async function connectDB(uri) {
-  const connectionString = uri || process.env.MONGO_URI || 'mongodb://localhost:27017/faqapp';
+  const connectionString = uri || process.env.MONGO_URI || 'mongodb://localhost:27017/grantha';
   
   try {
     await mongoose.connect(connectionString, { serverSelectionTimeoutMS: 2000 });
     console.log('MongoDB Connected to:', connectionString);
+    try {
+      const Query = require('../models/Query');
+      const FAQ = require('../models/FAQ');
+      await Promise.all([
+        Query.ensureIndexes(),
+        FAQ.ensureIndexes()
+      ]);
+      console.log('Query and FAQ full-text search indexes verified');
+    } catch (err) {
+      console.warn('Indexing warning (non-fatal):', err.message);
+    }
   } catch (err) {
     console.warn('\n⚠️  Local MongoDB Connection Failed:', err.message);
     console.info('⚡ Attempting to spin up a self-healing in-memory MongoDB server as fallback...\n');

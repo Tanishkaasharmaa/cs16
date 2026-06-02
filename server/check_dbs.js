@@ -9,10 +9,10 @@ async function main() {
   console.log('All databases:');
   dbs.databases.forEach(db => console.log(' -', db.name, 'size:', db.sizeOnDisk));
   
-  // Check FAQ App
-  const samDb = client.db('FAQ App');
+  // Check Grantha
+  const samDb = client.db('Grantha');
   const faqsCount = await samDb.collection('faqs').countDocuments({});
-  console.log('\nFAQ App.faqs count:', faqsCount);
+  console.log('\nGrantha.faqs count:', faqsCount);
   
   // Check researchPapers 
   const rpDb = client.db('researchPapers');

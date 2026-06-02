@@ -22,7 +22,8 @@ const faqSchema = new mongoose.Schema({
   }],
   upvotes: {
     type: Number,
-    default: 0
+    default: 0,
+    min: 0
   },
   viewCount: {
     type: Number,
@@ -82,9 +83,20 @@ const faqSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'FAQ',
     default: null
+  },
+  // Persisted flag indicating if the FAQ passed LLM placeholder/quality validation
+  isValidated: {
+    type: Boolean,
+    default: false
   }
 }, {
   timestamps: true
+});
+
+// Enforce invariant: upvotes is always >= 0
+faqSchema.pre('validate', function(next) {
+  if (this.upvotes < 0) this.upvotes = 0;
+  next();
 });
 
 // Text index for full-text search on title, description, finalAnswer, tags

@@ -70,10 +70,30 @@ const querySchema = new mongoose.Schema({
     ref: 'FAQ',
     default: null
   },
+  taggedUsers: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
   answerCount: {
     type: Number,
     default: 0
   },
+  expertsNotified: {
+    type: Boolean,
+    default: false
+  },
+  skipCount: {
+    type: Number,
+    default: 0
+  },
+  facingCount: {
+    type: Number,
+    default: 0
+  },
+  facingUsers: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
   deletedAt: {
     type: Date,
     default: null
@@ -82,10 +102,26 @@ const querySchema = new mongoose.Schema({
   timestamps: true
 });
 
+// Enforce invariant: closed query cannot be re-opened via normal save
+querySchema.post('init', function(doc) {
+  doc._originalStatus = doc.status;
+});
+
+querySchema.pre('save', function(next) {
+  if (this.isNew) {
+    this._originalStatus = this.status;
+  }
+  if (this.isModified('status') && this._originalStatus === 'closed') {
+    this.status = 'closed';
+  }
+  next();
+});
+
 querySchema.index({ status: 1, expiresAt: 1 });
 querySchema.index({ assignedTo: 1 });
 querySchema.index({ createdBy: 1 });
 querySchema.index({ tags: 1 });
 querySchema.index({ expiresAt: 1, status: 1 }); // For SLA cron
+querySchema.index({ title: 'text', description: 'text', tags: 'text' });
 
 module.exports = mongoose.model('Query', querySchema);

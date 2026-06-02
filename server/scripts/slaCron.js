@@ -22,7 +22,7 @@ async function runSlaCron() {
   let actionCount = 0;
 
   try {
-    await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/samagama');
+    await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/grantha');
     const now = new Date();
 
     // ── 1. Claimed queries past SLA with no accepted answer ──────────────────
@@ -115,6 +115,28 @@ async function runSlaCron() {
         await query.save();
         actionCount++;
       }
+    }
+
+    // ── 3. Unclaimed open queries older than 12 hours — notify experts ───────
+    const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
+    const staleUnclaimed = await Query.find({
+      status: 'open',
+      assignedTo: null,
+      expertsNotified: { $ne: true },
+      createdAt: { $lt: twelveHoursAgo }
+    });
+
+    for (const query of staleUnclaimed) {
+      console.log(`  📣 Escalating unclaimed query (12h+): "${query.title}" to topic experts`);
+      
+      const { notifyTieredContributors } = require('../services/notificationService');
+      await notifyTieredContributors(query, true);
+      
+      query.expertsNotified = true;
+      query.escalationCount += 1;
+      query.escalatedAt = query.escalatedAt || new Date();
+      await query.save();
+      actionCount++;
     }
 
     console.log(`[${new Date().toISOString()}] ✅ SLA Cron complete — ${actionCount} query(s) processed`);

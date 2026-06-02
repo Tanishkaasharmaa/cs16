@@ -55,4 +55,10 @@ Thumbs.db
 *.ntvs*
 *.njsproj
 *.sln
-*.sw?
+*.sw?
+
+# Project-specific custom ignores
+issues.md
+server/data/
+RAG_INFERENCE_EXPERIMENTS.md
+team-wiki-pages

@@ -1,10 +1,163 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { getQueries, getSimilarQueries, createAnswer, upvoteAnswer, acceptAnswer, claimQuery, unclaimQuery, createFAQRequest, updateQuery, vetAnswer } from '../services/api';
+import { Link, useLocation } from 'react-router-dom';
+import { getVolunteerLevel, getUserBadges } from '../utils/gamificationHelper';
+import { 
+  getQueries, 
+  getSimilarQueries, 
+  createAnswer, 
+  upvoteAnswer, 
+  acceptAnswer, 
+  claimQuery, 
+  unclaimQuery, 
+  createFAQRequest, 
+  updateQuery, 
+  vetAnswer,
+  getLeaderboard,
+  getQueryStats,
+  getQueryById,
+  toggleFacingQuery,
+  volunteerAsResponder
+} from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../components/ToastProvider';
 import RichTextEditor, { MarkdownContent } from '../components/RichTextEditor';
 import TagInput from '../components/TagInput';
+
+// ─── Premium Custom SVGs ──────────────────────────────────────────────────────
+const TimerIcon = ({ className = "w-3.5 h-3.5 inline-block text-amber-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+    <circle cx="12" cy="12" r="10" />
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2" />
+  </svg>
+);
+
+const HourglassIcon = ({ className = "w-3.5 h-3.5 inline-block text-amber-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 8V4H8m4 4v8M8 4h8M8 20h8m-8-4h8M12 16v4" />
+    <path strokeLinecap="round" strokeLinejoin="round" d="M6 4v4c0 3 2.5 5 6 5s6-2 6-5V4m0 16v-4c0-3-2.5-5-6-5s-6 2-6 5v4" />
+  </svg>
+);
+
+const WarningIcon = ({ className = "w-4 h-4 inline-block text-orange-500 mr-1.5 align-text-bottom" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+  </svg>
+);
+
+const CriticalIcon = ({ className = "w-4 h-4 inline-block text-red-500 mr-1.5 align-text-bottom" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+  </svg>
+);
+
+const TrophyIcon = ({ className = "w-5 h-5 inline-block text-amber-500 mr-2" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 15V17M10 21H14M12 15C15 15 17 13 17 10V5H7V10C7 13 9 15 12 15ZM17 7H19.5C20.5 7 21 8 21 9V10C21 11 20 12 19 12H17ZM7 7H4.5C3.5 7 3 8 3 9V10C3 11 4 12 5 12H7" />
+  </svg>
+);
+
+const GoldMedal = ({ className = "w-5 h-5 text-yellow-500 shrink-0" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <circle cx="12" cy="12" r="5" />
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 2L8 8h8zM8 8l-2 6h12l-2-6zM12 17v5M9 22h6" />
+  </svg>
+);
+
+const SilverMedal = ({ className = "w-5 h-5 text-slate-400 shrink-0" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <circle cx="12" cy="12" r="5" />
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 2L8 8h8zM8 8l-2 6h12l-2-6zM12 17v5M9 22h6" />
+  </svg>
+);
+
+const BronzeMedal = ({ className = "w-5 h-5 text-amber-600 shrink-0" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <circle cx="12" cy="12" r="5" />
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 2L8 8h8zM8 8l-2 6h12l-2-6zM12 17v5M9 22h6" />
+  </svg>
+);
+
+const TargetIcon = ({ className = "w-4 h-4 inline-block text-amber-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <circle cx="12" cy="12" r="10" />
+    <circle cx="12" cy="12" r="6" />
+    <circle cx="12" cy="12" r="2" />
+  </svg>
+);
+
+const SearchIcon = ({ className = "w-4 h-4 inline-block text-slate-400" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <circle cx="11" cy="11" r="8" />
+    <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" />
+  </svg>
+);
+
+const FlameIcon = ({ className = "w-4 h-4 inline-block text-orange-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+    <path strokeLinecap="round" strokeLinejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+  </svg>
+);
+
+const BookIcon = ({ className = "w-4 h-4 inline-block text-primary-600 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+  </svg>
+);
+
+const ChatIcon = ({ className = "w-4 h-4 inline-block text-slate-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+  </svg>
+);
+
+const EditIcon = ({ className = "w-4 h-4 inline-block text-slate-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+  </svg>
+);
+
+const CloseIcon = ({ className = "w-4 h-4 inline-block text-red-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+  </svg>
+);
+
+const ShieldCheckIcon = ({ className = "w-4 h-4 inline-block text-emerald-500 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+  </svg>
+);
+
+const ClipboardIcon = ({ className = "w-4 h-4 inline-block text-primary-650 mr-1" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+  </svg>
+);
+
+const ChevronUpIcon = ({ className = "w-3.5 h-3.5 inline-block mr-1 align-middle" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M5 15l7-7 7 7" />
+  </svg>
+);
+
+const WandIcon = ({ className = "w-3.5 h-3.5 inline-block text-primary-500 ml-1 align-middle" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M19.485 12L11.243 3.757 3 12h16.485zm0 0l-8.243 8.243L3 12h16.485z" />
+  </svg>
+);
+
+const CheckIcon = ({ className = "w-4 h-4 inline-block text-emerald-500 mr-1 align-middle" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+  </svg>
+);
+
+const StatsIcon = ({ className = "w-5 h-5 inline-block text-slate-650 dark:text-slate-400 mr-2" }) => (
+  <svg className={className} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2">
+    <path strokeLinecap="round" strokeLinejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+  </svg>
+);
 
 // ─── SLA helpers ──────────────────────────────────────────────────────────────
 
@@ -28,34 +181,42 @@ function getUnansweredUrgency(createdAt, answerCount, status) {
   return null;
 }
 
-function SlaBadge({ expiresAt }) {
-  const status = getSlaStatus(expiresAt);
-  if (!status) return null;
+function SlaBadge({ expiresAt, status }) {
+  if (status === 'closed' || status === 'answered') return null;
+  const slaStatus = getSlaStatus(expiresAt);
+  if (!slaStatus) return null;
   const classes = {
-    ok: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    caution: 'bg-amber-50 text-amber-700 border-amber-200',
-    warning: 'bg-orange-50 text-orange-700 border-orange-200',
-    critical: 'bg-red-50 text-red-700 border-red-200 font-semibold'
+    ok: 'bg-emerald-50 text-emerald-700 border-emerald-250 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20',
+    caution: 'bg-amber-50 text-amber-700 border-amber-250 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20',
+    warning: 'bg-orange-50 text-orange-700 border-orange-250 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20',
+    critical: 'bg-red-50 text-red-700 border-red-250 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20 font-semibold'
   };
   return (
-    <span className={`badge text-xs border ${classes[status.urgency]}`}>
-      ⏱ {status.label}
+    <span className={`badge text-xs border ${classes[slaStatus.urgency]}`}>
+      <TimerIcon /> {slaStatus.label}
     </span>
   );
 }
 
-function SlaWarningBanner({ expiresAt }) {
-  const status = getSlaStatus(expiresAt);
-  if (!status || status.urgency === 'ok' || status.urgency === 'caution') return null;
+function SlaWarningBanner({ expiresAt, status }) {
+  if (status === 'closed' || status === 'answered') return null;
+  const slaStatus = getSlaStatus(expiresAt);
+  if (!slaStatus || slaStatus.urgency === 'ok' || slaStatus.urgency === 'caution') return null;
   return (
-    <div className={`mt-3 px-4 py-2.5 rounded-lg text-sm ${
-      status.urgency === 'warning'
-        ? 'bg-orange-50 border border-orange-200 text-orange-700'
-        : 'bg-red-50 border border-red-200 text-red-700 font-medium'
+    <div className={`mt-3 px-4 py-2.5 rounded-xl text-sm border ${
+      slaStatus.urgency === 'warning'
+        ? 'bg-orange-50 border-orange-200 text-orange-700 dark:bg-orange-500/10 dark:border-orange-500/20 dark:text-orange-400'
+        : 'bg-red-50 border-red-200 text-red-700 dark:bg-red-500/10 dark:border-red-500/20 dark:text-red-400 font-medium'
     }`}>
-      {status.urgency === 'warning'
-        ? '⚠�� This query needs an answer soon — SLA deadline approaching'
-        : '🚨 SLA breached! Answer immediately or claim will be released'}
+      {slaStatus.urgency === 'warning' ? (
+        <>
+          <WarningIcon /> This query needs an answer soon — SLA deadline approaching
+        </>
+      ) : (
+        <>
+          <CriticalIcon /> SLA breached! Answer immediately or claim will be released
+        </>
+      )}
     </div>
   );
 }
@@ -64,12 +225,12 @@ function UnansweredBadge({ createdAt, answerCount, status }) {
   const info = getUnansweredUrgency(createdAt, answerCount, status);
   if (!info) return null;
   const classes = {
-    warning: 'bg-orange-100 text-orange-700 border-orange-200',
-    critical: 'bg-red-100 text-red-700 border-red-200 font-semibold'
+    warning: 'bg-orange-100 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-450 dark:border-orange-500/20',
+    critical: 'bg-red-100 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-450 dark:border-red-500/20 font-semibold'
   };
   return (
     <span className={`badge text-xs border ${classes[info.urgency]}`}>
-      ⏳ {info.label}
+      <HourglassIcon /> {info.label}
     </span>
   );
 }
@@ -79,19 +240,44 @@ function UnansweredBadge({ createdAt, answerCount, status }) {
 // Accepted answers get a large boost; established authors rank above newcomers at equal votes.
 function getConfidenceInfo(score) {
   const pct = Math.min(100, Math.round((score / 80) * 100));
-  if (score >= 60) return { label: 'High', pct, color: 'bg-emerald-500', textColor: 'text-emerald-700', barBg: 'bg-emerald-100' };
-  if (score >= 30) return { label: 'Moderate', pct, color: 'bg-blue-500', textColor: 'text-blue-700', barBg: 'bg-blue-50' };
-  if (score >= 10) return { label: 'Growing', pct, color: 'bg-amber-500', textColor: 'text-amber-700', barBg: 'bg-amber-50' };
-  return { label: 'New', pct: Math.max(5, pct), color: 'bg-slate-300', textColor: 'text-slate-400', barBg: 'bg-slate-50' };
+  if (score >= 60) return { label: 'High', pct, color: 'bg-emerald-500', textColor: 'text-emerald-700 dark:text-emerald-400', barBg: 'bg-emerald-100 dark:bg-emerald-950' };
+  if (score >= 30) return { label: 'Moderate', pct, color: 'bg-blue-500', textColor: 'text-blue-700 dark:text-blue-400', barBg: 'bg-blue-50 dark:bg-blue-950' };
+  if (score >= 10) return { label: 'Growing', pct, color: 'bg-amber-500', textColor: 'text-amber-700 dark:text-amber-400', barBg: 'bg-amber-50 dark:bg-amber-950' };
+  return { label: 'New', pct: Math.max(5, pct), color: 'bg-slate-300 dark:bg-slate-700', textColor: 'text-slate-400 dark:text-slate-500', barBg: 'bg-slate-50 dark:bg-slate-900' };
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 function CommunityPage() {
-  const { user } = useAuth();
+  const { user, updateUser } = useAuth();
   const toast = useToast();
+  const location = useLocation();
 
   const [queries, setQueries] = useState([]);
+  const [highlightedQueryId, setHighlightedQueryId] = useState(null);
+
+  useEffect(() => {
+    const queryParams = new URLSearchParams(location.search);
+    const highlightId = queryParams.get('highlight');
+    if (highlightId) {
+      setHighlightedQueryId(highlightId);
+      setExpandedQuery(highlightId);
+
+      // Smooth scroll to card
+      setTimeout(() => {
+        const element = document.getElementById(`query-card-${highlightId}`);
+        if (element) {
+          element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 300);
+
+      // Dismiss highlight after 2 seconds
+      const timer = setTimeout(() => {
+        setHighlightedQueryId(null);
+      }, 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [location.search]);
   const [expandedQuery, setExpandedQuery] = useState(null);
   const [answerContent, setAnswerContent] = useState({});
   const [editingQueryId, setEditingQueryId] = useState(null);
@@ -99,32 +285,89 @@ function CommunityPage() {
   const [similarQueries, setSimilarQueries] = useState([]);
   const [checkingSimilar, setCheckingSimilar] = useState(null);
   const [submitting, setSubmitting] = useState(null);
-  const [filter, setFilter] = useState('open');
+  const [filter, setFilter] = useState('all'); // Tabs: all, my-claims, unclaimed-sla, closed
   const [sort, setSort] = useState('recent');
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  
+  // Volunteering state
+  const [showVolunteerModal, setShowVolunteerModal] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null);
+  const [acceptSla, setAcceptSla] = useState(false);
+  const [volunteeringLoading, setVolunteeringLoading] = useState(false);
+
+  // Sidebar stats and leaderboard
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [stats, setStats] = useState({ total: 0, open: 0, breached: 0, claimed: 0, answered: 0 });
+
   const PAGE_SIZE = 10;
 
-  useEffect(() => { fetchQueries(); }, [filter, sort, page, searchQuery]);
+  useEffect(() => {
+    fetchQueries();
+    fetchLeaderboard();
+    fetchStats();
+  }, [filter, sort, page, searchQuery]);
+
+  const fetchStats = async () => {
+    try {
+      const res = await getQueryStats();
+      setStats(res.data);
+    } catch (err) {
+      console.warn('Failed to load community SLA statistics');
+    }
+  };
+
+  const fetchLeaderboard = async () => {
+    try {
+      const res = await getLeaderboard({ limit: 5 });
+      setLeaderboard(res.data || []);
+    } catch (err) {
+      console.warn('Failed to load community leaderboard');
+    }
+  };
 
   const fetchQueries = async () => {
     try {
       setLoading(true);
       const params = { sort, page, limit: PAGE_SIZE };
-      if (filter === 'open') params.status = 'open';
-      else if (filter === 'answered') params.status = 'answered';
-      else if (filter === 'claimed') params.claimed = 'true';
-      if (searchQuery) params.q = searchQuery;
-      const res = await getQueries(params);
-      let list = res.data.queries;
-      if (filter === 'sla-breached') {
-        list = list.filter(q => q.expiresAt && new Date(q.expiresAt) < new Date() && q.status !== 'closed');
+      
+      // Map frontend tab selections to backend queries
+      if (filter === 'closed') {
+        params.status = 'closed';
+      } else if (filter === 'my-claims') {
+        params.claimed = 'true';
+      } else if (filter === 'unclaimed-sla') {
+        params.status = 'open';
       }
+      
+      if (searchQuery) {
+        params.q = searchQuery;
+      }
+      
+      const res = await getQueries(params);
+      let list = res.data.queries || [];
+      
+      // Perform localized client-side processing for more complex tab queries
+      if (filter === 'my-claims') {
+        list = list.filter(q => {
+          const claimantId = q.assignedTo?._id || q.assignedTo;
+          const currentUserId = user?._id || user?.id;
+          return claimantId && currentUserId && claimantId === currentUserId;
+        });
+      } else if (filter === 'unclaimed-sla') {
+        list = list.filter(q => !q.assignedTo);
+      } else if (filter === 'all') {
+        // By default, hide closed queries in the active feed so it remains focused on action items
+        list = list.filter(q => q.status !== 'closed');
+      }
+      
       setQueries(list);
-      if (res.data.pagination) setTotalPages(res.data.pagination.pages || 1);
+      if (res.data.pagination) {
+        setTotalPages(res.data.pagination.pages || 1);
+      }
     } catch (err) {
       toast.error('Failed to load queries');
     } finally {
@@ -132,12 +375,19 @@ function CommunityPage() {
     }
   };
 
-  const handleClaimQuery = async (queryId) => {
+  const handleClaimQuery = async (queryId, bypassVolunteerCheck = false) => {
     if (!user) { toast.warning('Please sign in to claim a query'); return; }
+    if (!user.isVolunteer && !bypassVolunteerCheck) {
+      setPendingAction({ type: 'claim', queryId });
+      setShowVolunteerModal(true);
+      return;
+    }
     try {
       const res = await claimQuery(queryId);
-      setQueries(queries.map(q => q._id === queryId ? { ...q, assignedTo: { _id: user._id, name: user.name } } : q));
+      setQueries(queries.map(q => q._id === queryId ? { ...q, assignedTo: { _id: user._id, name: user.name }, status: 'claimed' } : q));
       toast.success('Query claimed!');
+      fetchStats();
+      fetchLeaderboard();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to claim query');
     }
@@ -147,23 +397,54 @@ function CommunityPage() {
     if (!user) return;
     try {
       await unclaimQuery(queryId);
-      setQueries(queries.map(q => q._id === queryId ? { ...q, assignedTo: null } : q));
+      setQueries(queries.map(q => q._id === queryId ? { ...q, assignedTo: null, status: 'open' } : q));
       toast.success('Claim released');
+      fetchStats();
+      fetchLeaderboard();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to release claim');
     }
   };
 
-  const handleSubmitAnswer = async (queryId) => {
+  const handleFacingToggle = async (queryId) => {
+    if (!user) { toast.warning('Please sign in to signal facing this issue.'); return; }
+    try {
+      const res = await toggleFacingQuery(queryId);
+      setQueries(prev => prev.map(q => 
+        q._id === queryId 
+          ? { ...q, facingCount: res.data.facingCount, facingUsers: res.data.facingUsers } 
+          : q
+      ));
+      toast.success(res.data.facingUsers.includes(user._id) ? 'Signal added (+1)' : 'Signal removed');
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Failed to update facing signal');
+    }
+  };
+
+  const handleSubmitAnswer = async (queryId, bypassVolunteerCheck = false) => {
     const content = answerContent[queryId];
     if (!content?.trim()) { toast.warning('Please write an answer before submitting.'); return; }
     if (!user) { toast.warning('Please sign in to answer.'); return; }
+    if (!user.isVolunteer && !bypassVolunteerCheck) {
+      setPendingAction({ type: 'answer', queryId });
+      setShowVolunteerModal(true);
+      return;
+    }
     setSubmitting(queryId);
     try {
       await createAnswer(queryId, content);
       setAnswerContent({ ...answerContent, [queryId]: '' });
       toast.success('Answer submitted!');
-      fetchQueries();
+      const detailsRes = await getQueryById(queryId);
+      if (detailsRes.data) {
+        setQueries(prev => prev.map(q => 
+          q._id === queryId 
+            ? { ...q, ...detailsRes.data.query, answers: detailsRes.data.answers } 
+            : q
+        ));
+      }
+      fetchStats();
+      fetchLeaderboard();
       setExpandedQuery(queryId);
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to submit answer');
@@ -177,7 +458,18 @@ function CommunityPage() {
     try {
       await upvoteAnswer(answerId);
       toast.success('Upvoted!');
-      fetchQueries();
+      const targetQuery = queries.find(q => q.answers?.some(a => a._id === answerId));
+      if (targetQuery) {
+        const detailsRes = await getQueryById(targetQuery._id);
+        if (detailsRes.data) {
+          setQueries(prev => prev.map(q => 
+            q._id === targetQuery._id 
+              ? { ...q, ...detailsRes.data.query, answers: detailsRes.data.answers } 
+              : q
+          ));
+        }
+      }
+      fetchLeaderboard();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to upvote');
     }
@@ -188,7 +480,19 @@ function CommunityPage() {
     try {
       await acceptAnswer(answerId);
       toast.success('Answer accepted! Query closed.');
-      fetchQueries();
+      const targetQuery = queries.find(q => q.answers?.some(a => a._id === answerId));
+      if (targetQuery) {
+        const detailsRes = await getQueryById(targetQuery._id);
+        if (detailsRes.data) {
+          setQueries(prev => prev.map(q => 
+            q._id === targetQuery._id 
+              ? { ...q, ...detailsRes.data.query, answers: detailsRes.data.answers } 
+              : q
+          ));
+        }
+      }
+      fetchStats();
+      fetchLeaderboard();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to accept answer');
     }
@@ -199,27 +503,49 @@ function CommunityPage() {
     try {
       await vetAnswer(answerId);
       toast.success('Answer successfully verified!');
-      fetchQueries();
+      const targetQuery = queries.find(q => q.answers?.some(a => a._id === answerId));
+      if (targetQuery) {
+        const detailsRes = await getQueryById(targetQuery._id);
+        if (detailsRes.data) {
+          setQueries(prev => prev.map(q => 
+            q._id === targetQuery._id 
+              ? { ...q, ...detailsRes.data.query, answers: detailsRes.data.answers } 
+              : q
+          ));
+        }
+      }
+      fetchLeaderboard();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to verify answer');
     }
   };
 
   const handleRequestFAQ = async (answerId, queryId, query) => {
-    if (!user) { toast.warning('Please sign in to request a FAQ'); return; }
+    if (!user) { toast.warning('Please sign in to request an FAQ'); return; }
     const answer = query.answers?.find(a => a._id === answerId);
     if (!answer) return;
     if (!confirm(`Request to add this answer as an FAQ for "${query.title}"?`)) return;
     try {
-      await createFAQRequest({ queryId, answerId, proposedQuestion: query.title, proposedAnswer: answer.content, proposedTags: query.tags || [] });
+      await createFAQRequest({ 
+        queryId, 
+        answerId, 
+        proposedQuestion: query.title, 
+        proposedAnswer: answer.content, 
+        proposedTags: query.tags || [] 
+      });
       toast.success('FAQ request submitted! An admin will review it.');
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to submit FAQ request');
     }
   };
 
-  const handleTakeQuestion = async () => {
+  const handleTakeQuestion = async (bypassVolunteerCheck = false) => {
     if (!user) { toast.warning('Please sign in to take a question'); return; }
+    if (!user.isVolunteer && !bypassVolunteerCheck) {
+      setPendingAction({ type: 'take' });
+      setShowVolunteerModal(true);
+      return;
+    }
     try {
       setLoading(true);
       const res = await getQueries({ status: 'open', sort: 'recent', limit: 50 });
@@ -238,6 +564,8 @@ function CommunityPage() {
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 300);
       fetchQueries();
+      fetchStats();
+      fetchLeaderboard();
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to claim query');
     } finally {
@@ -274,131 +602,449 @@ function CommunityPage() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-      <div className="flex items-center justify-between mb-8">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900 mb-2">Community Answers</h1>
-          <p className="text-slate-600">Browse open queries — claim or auto-assign, answer within 24h SLA</p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button onClick={handleTakeQuestion} disabled={loading} className="px-4 py-2 bg-amber-500 text-white rounded-lg text-sm font-semibold hover:bg-amber-600 transition-colors flex items-center gap-1.5 shadow-sm">
-            🎯 Take a Question
-          </button>
-          <Link to="/ask" className="btn-primary">Raise a Query</Link>
-        </div>
-      </div>
-
-      <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-xl px-5 py-3 mb-6 flex items-center gap-4">
-        <span className="text-2xl">⏱</span>
-        <div>
-          <p className="text-sm font-semibold text-amber-800">24-Hour SLA Policy</p>
-          <p className="text-xs text-amber-700">Every query must be answered within 24 hours. Unanswered claims are auto-released. Queries past SLA are escalated.</p>
-        </div>
-      </div>
-
-      <div mb-6>
-        <div className="relative">
-          <input
-            type="text"
-            placeholder="Search open queries..."
-            value={searchInput}
-            onChange={e => setSearchInput(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') { setSearchQuery(searchInput); setPage(1); }
-              if (e.key === 'Escape') { setSearchInput(''); setSearchQuery(''); }
-            }}
-            className="w-full pl-10 pr-12 py-2.5 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:border-primary-400 focus:ring-1 focus:ring-primary-100 placeholder:text-slate-400"
-          />
-          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm">🔍</span>
-          {searchInput && (
-            <button
-              onClick={() => { setSearchInput(''); setSearchQuery(''); setPage(1); }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-lg font-bold leading-none"
-            >×</button>
-          )}
-        </div>
-        {searchQuery && (
-          <p className="text-xs text-slate-500 mt-1.5">Searching: <strong>"{searchQuery}"</strong> — <button onClick={() => { setSearchQuery(''); setSearchInput(''); setPage(1); }} className="text-primary-600 hover:text-primary-700 underline">clear</button></p>
-        )}
-      </div>
-
-
-      <div className="flex items-center gap-3 mb-6">
-        <div className="flex gap-1.5">
-          {['all', 'open', 'claimed', 'sla-breached', 'answered'].map(f => (
-            <button key={f} onClick={() => { setFilter(f); setPage(1); }}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${filter === f ? 'bg-primary-100 text-primary-700' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
-              {f === 'sla-breached' ? '⚠�� SLA Breached' : f.charAt(0).toUpperCase() + f.slice(1)}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto">
-          <select value={sort} onChange={e => { setSort(e.target.value); setPage(1); }}
-            className="text-sm border border-slate-200 rounded-lg px-3 py-2 text-slate-600 focus:outline-none focus:border-primary-400">
-            <option value="recent">Most Recent</option>
-            <option value="trending">🔥 Trending</option>
-          </select>
-        </div>
-      </div>
-
-      {loading ? (
-        <div className="flex justify-center py-16"><div className="spinner" /></div>
-      ) : queries.length === 0 ? (
-        <div className="text-center py-16 text-slate-400">
-          <div className="text-5xl mb-3">🔍</div>
-          <p className="text-lg font-medium text-slate-600">No queries found</p>
-          <Link to="/ask" className="btn-primary mt-4 inline-block">Raise a Query</Link>
-        </div>
-      ) : (
-        <>
-          <div className="space-y-4">
-            {queries.map(query => (
-              <QueryCard
-                key={query._id}
-                query={query}
-                isExpanded={expandedQuery === query._id}
-                onToggle={async () => {
-                  const next = expandedQuery === query._id ? null : query._id;
-                  setExpandedQuery(next);
-                  setSimilarQueries([]);
-                  if (next) {
-                    setCheckingSimilar(next);
-                    const similar = await getSimilarQueries(query.title, query._id);
-                    if (checkingSimilar === next) setSimilarQueries(similar);
-                  }
-                }}
-                answerContent={answerContent[query._id] || ''}
-                onAnswerChange={val => setAnswerContent({ ...answerContent, [query._id]: val })}
-                onSubmitAnswer={() => handleSubmitAnswer(query._id)}
-                onUpvoteAnswer={handleUpvoteAnswer}
-                onAcceptAnswer={handleAcceptAnswer}
-                onRequestFAQ={handleRequestFAQ}
-                onVetAnswer={handleVetAnswer}
-                onClaimQuery={() => handleClaimQuery(query._id)}
-                onUnclaimQuery={() => handleUnclaimQuery(query._id)}
-                onStartEdit={() => handleStartEdit(query)}
-                isEditing={editingQueryId === query._id}
-                editForm={editForm}
-                onEditFormChange={setEditForm}
-                onSaveEdit={() => handleSaveEdit(query._id)}
-                onCancelEdit={handleCancelEdit}
-                similarQueries={similarQueries.filter(q => q._id === query._id)}
-                submitting={submitting}
-                currentUser={user}
-              />
-            ))}
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+      
+      {/* Premium Header Banner */}
+      <div className="bg-white dark:bg-[#22211e] rounded-2xl border border-slate-200 dark:border-slate-800 p-6 md:p-8 mb-8 shadow-sm transition-all duration-300 relative overflow-hidden">
+        {/* Subtle decorative background gradient */}
+        <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-bl from-orange-500/10 to-transparent rounded-full pointer-events-none" />
+        
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
+          <div>
+            <h1 className="text-3xl md:text-4xl font-serif font-bold text-slate-900 dark:text-slate-100 mb-3 tracking-tight">
+              Community Answers
+            </h1>
+            <p className="text-slate-600 dark:text-slate-400 max-w-xl text-sm md:text-base leading-relaxed">
+              Join forces with other developers to resolve active queries. Take ownership, contribute accurate answers, and build your community reputation under our 24-hour SLA framework.
+            </p>
           </div>
-
-          {totalPages > 1 && (
-            <div className="flex items-center justify-center gap-3 mt-8">
-              <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
-                className="btn-outline text-sm py-1.5 px-4 disabled:opacity-40">← Prev</button>
-              <span className="text-sm text-slate-500">Page {page} of {totalPages}</span>
-              <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
-                className="btn-outline text-sm py-1.5 px-4 disabled:opacity-40">Next →</button>
+          {user?.role !== 'admin' && (
+            <div className="flex items-center gap-3 shrink-0">
+              <button 
+                onClick={handleTakeQuestion} 
+                disabled={loading} 
+                className="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-700 text-white rounded-xl text-sm font-semibold transition-all duration-200 flex items-center gap-2 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0"
+              >
+                <TargetIcon className="w-4 h-4 inline-block text-white" /> Take a Question
+              </button>
+              <Link 
+                to="/ask" 
+                className="px-5 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold transition-all duration-200 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 text-center"
+              >
+                Raise a Query
+              </Link>
             </div>
           )}
-        </>
+        </div>
+      </div>
+
+      {/* Main Split-Pane Grid Layout */}
+      <div className="grid grid-cols-12 gap-8">
+        
+        {/* LEFT COLUMN: ACTIVE FEED (Col 8) */}
+        <div className="col-span-12 lg:col-span-8 space-y-6">
+          
+          {/* Controls Bar: Search & Tabs */}
+          <div className="bg-white dark:bg-[#22211e] rounded-xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-4">
+            
+            {/* Search Input */}
+            <div className="relative">
+              <input
+                type="text"
+                placeholder="Search community queries..."
+                value={searchInput}
+                onChange={e => setSearchInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') { setSearchQuery(searchInput); setPage(1); }
+                  if (e.key === 'Escape') { setSearchInput(''); setSearchQuery(''); }
+                }}
+                className="w-full pl-10 pr-12 py-2.5 border border-slate-200 dark:border-slate-800 rounded-xl text-sm bg-white dark:bg-[#191816] focus:outline-none focus:border-primary-400 focus:ring-1 focus:ring-primary-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
+              />
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm flex items-center">
+                <SearchIcon />
+              </span>
+              {searchInput && (
+                <button
+                  onClick={() => { setSearchInput(''); setSearchQuery(''); setPage(1); }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-650 text-lg font-bold leading-none"
+                >×</button>
+              )}
+            </div>
+            {searchQuery && (
+              <p className="text-xs text-slate-500 mt-1">
+                Searching: <strong>"{searchQuery}"</strong> —{' '}
+                <button onClick={() => { setSearchQuery(''); setSearchInput(''); setPage(1); }} className="text-primary-600 hover:text-primary-700 underline font-medium">clear</button>
+              </p>
+            )}
+
+            {/* Tabs & Filter Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap gap-1 bg-slate-50 dark:bg-[#191816] p-1 rounded-xl">
+                {[
+                  { id: 'all', label: 'All Queries' },
+                  ...(user ? [{ id: 'my-claims', label: 'My Claims' }] : []),
+                  { id: 'unclaimed-sla', label: 'Unclaimed SLA' },
+                  { id: 'closed', label: 'Closed' }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    onClick={() => { setFilter(tab.id); setPage(1); }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] md:text-xs font-semibold transition-all duration-150 ${
+                      filter === tab.id
+                        ? 'bg-white dark:bg-[#22211e] text-primary-600 dark:text-primary-400 shadow-sm border border-slate-200/50 dark:border-slate-850'
+                        : 'text-slate-650 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-250'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              
+              <div className="shrink-0">
+                <select
+                  value={sort}
+                  onChange={e => { setSort(e.target.value); setPage(1); }}
+                  className="text-[11px] md:text-xs border border-slate-205 dark:border-slate-800 rounded-xl px-2.5 py-1.5 text-slate-650 dark:text-slate-400 focus:outline-none focus:border-primary-400 dark:bg-[#191816]"
+                >
+                  <option value="recent">Most Recent</option>
+                  <option value="trending">Trending</option>
+                </select>
+              </div>
+            </div>
+
+          </div>
+
+          {/* Queries Feed */}
+          {loading ? (
+            <div className="flex justify-center py-16">
+              <div className="relative w-12 h-12">
+                <div className="absolute top-0 left-0 w-full h-full border-4 border-slate-200 dark:border-slate-800 rounded-full" />
+                <div className="absolute top-0 left-0 w-full h-full border-4 border-t-primary-500 rounded-full animate-spin" />
+              </div>
+            </div>
+          ) : queries.length === 0 ? (
+            <div className="text-center py-16 bg-white dark:bg-[#22211e] border border-slate-200 dark:border-slate-800 rounded-2xl p-8">
+              <div className="text-5xl mb-4 flex justify-center text-slate-350 dark:text-slate-700"><SearchIcon className="w-12 h-12" /></div>
+              <h3 className="text-lg font-serif font-bold text-slate-850 dark:text-slate-200 mb-2">No queries found</h3>
+              <p className="text-slate-500 dark:text-slate-400 text-sm max-w-xs mx-auto mb-4">
+                We couldn't find any queries matching your active filters or search criteria.
+              </p>
+              {user?.role !== 'admin' && (
+                <Link to="/ask" className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold inline-block">
+                  Raise a Query
+                </Link>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="space-y-4">
+                {queries.map(query => (
+                  <QueryCard
+                    key={query._id}
+                    query={query}
+                    isExpanded={expandedQuery === query._id}
+                    onToggle={async () => {
+                      const next = expandedQuery === query._id ? null : query._id;
+                      setExpandedQuery(next);
+                      setSimilarQueries([]);
+                      if (next) {
+                        setCheckingSimilar(next);
+                        try {
+                          const [similar, detailsRes] = await Promise.all([
+                            getSimilarQueries(query.title, query._id),
+                            getQueryById(query._id)
+                          ]);
+                          if (detailsRes.data) {
+                            setQueries(prev => prev.map(q => 
+                              q._id === query._id 
+                                ? { ...q, ...detailsRes.data.query, answers: detailsRes.data.answers } 
+                                : q
+                            ));
+                          }
+                          if (checkingSimilar === next) setSimilarQueries(similar);
+                        } catch (err) {
+                          console.error('Failed to load query details:', err);
+                        }
+                      }
+                    }}
+                    answerContent={answerContent[query._id] || ''}
+                    onAnswerChange={val => setAnswerContent({ ...answerContent, [query._id]: val })}
+                    onSubmitAnswer={() => handleSubmitAnswer(query._id)}
+                    onUpvoteAnswer={handleUpvoteAnswer}
+                    onAcceptAnswer={handleAcceptAnswer}
+                    onRequestFAQ={handleRequestFAQ}
+                    onVetAnswer={handleVetAnswer}
+                    onClaimQuery={() => handleClaimQuery(query._id)}
+                    onUnclaimQuery={() => handleUnclaimQuery(query._id)}
+                    onStartEdit={() => handleStartEdit(query)}
+                    isEditing={editingQueryId === query._id}
+                    editForm={editForm}
+                    onEditFormChange={setEditForm}
+                    onSaveEdit={() => handleSaveEdit(query._id)}
+                    onCancelEdit={handleCancelEdit}
+                    similarQueries={similarQueries}
+                    submitting={submitting}
+                    currentUser={user}
+                    onFacingToggle={handleFacingToggle}
+                    isHighlighted={highlightedQueryId === query._id}
+                  />
+                ))}
+              </div>
+
+              {/* Pagination */}
+              {totalPages > 1 && (
+                <div className="flex items-center justify-center gap-3 mt-8">
+                  <button 
+                    onClick={() => setPage(p => Math.max(1, p - 1))} 
+                    disabled={page === 1}
+                    className="px-4 py-2 border border-slate-350 dark:border-slate-800 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    ← Prev
+                  </button>
+                  <span className="text-sm text-slate-500 dark:text-slate-400 font-medium">
+                    Page {page} of {totalPages}
+                  </span>
+                  <button 
+                    onClick={() => setPage(p => Math.min(totalPages, p + 1))} 
+                    disabled={page === totalPages}
+                    className="px-4 py-2 border border-slate-350 dark:border-slate-800 rounded-xl text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    Next →
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+        </div>
+
+        {/* RIGHT COLUMN: SIDEBAR (Col 4) */}
+        <div className="col-span-12 lg:col-span-4 space-y-6">
+
+          {/* Generic Community Statistics Card */}
+          <div className="bg-white dark:bg-[#22211e] rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm select-none">
+            <h4 className="font-serif font-bold text-slate-850 dark:text-slate-205 text-lg mb-4 flex items-center gap-2">
+              <StatsIcon /> Community Statistics
+            </h4>
+            <div className="grid grid-cols-2 gap-3.5">
+              <div className="bg-slate-50 dark:bg-[#191816] rounded-xl p-3 border border-slate-100 dark:border-slate-805">
+                <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Open Queries</span>
+                <span className="text-2xl font-bold text-slate-850 dark:text-slate-105 mt-0.5 block">{stats.open}</span>
+              </div>
+              <div className="bg-slate-50 dark:bg-[#191816] rounded-xl p-3 border border-slate-100 dark:border-slate-850">
+                <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-wider">Resolved Queries</span>
+                <span className="text-2xl font-bold text-emerald-605 dark:text-emerald-450 mt-0.5 block">{stats.answered}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Leaderboard Card */}
+          <div className="bg-white dark:bg-[#22211e] rounded-2xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
+            <h4 className="font-serif font-bold text-slate-800 dark:text-slate-200 text-lg mb-4 flex items-center gap-2">
+              <TrophyIcon /> Top Contributors
+            </h4>
+            {leaderboard.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">Loading leaderboard...</p>
+            ) : (
+              <div className="space-y-3">
+                {leaderboard.slice(0, 3).map((item, index) => {
+                  const rankStyles = [
+                    { bg: 'bg-yellow-500/10 border-yellow-500/30', badge: <GoldMedal />, text: 'text-yellow-700 dark:text-yellow-400' },
+                    { bg: 'bg-slate-500/10 border-slate-500/20', badge: <SilverMedal />, text: 'text-slate-700 dark:text-slate-400' },
+                    { bg: 'bg-amber-600/10 border-amber-600/20', badge: <BronzeMedal />, text: 'text-amber-700 dark:text-amber-500' }
+                  ][index] || { bg: 'bg-slate-50 dark:bg-[#191816] border-slate-100 dark:border-slate-800', badge: `${index + 1}.`, text: 'text-slate-600 dark:text-slate-400' };
+
+                  return (
+                    <div 
+                      key={item._id} 
+                      className={`flex items-center justify-between p-3 rounded-xl border transition-all hover:scale-[1.02] ${rankStyles.bg}`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="text-xl shrink-0 select-none flex items-center justify-center w-8 h-8">{rankStyles.badge}</span>
+                        <div className="min-w-0">
+                          <span className="block font-semibold text-xs md:text-sm text-slate-850 dark:text-slate-200 truncate">
+                            {item.name}
+                          </span>
+                          <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                            {item.answersGiven || 0} answer{item.answersGiven !== 1 ? 's' : ''} given
+                          </span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className={`block text-xs font-bold ${rankStyles.text}`}>
+                          {item.reputation || 0}
+                        </span>
+                        <span className="block text-[9px] text-slate-400 dark:text-slate-500 uppercase tracking-wider">Rep</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+        </div>
+
+      </div>
+
+      {/* Volunteer Modal Dialog */}
+      {showVolunteerModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 select-none">
+          {/* Backdrop */}
+          <div 
+            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+            onClick={() => {
+              if (!volunteeringLoading) {
+                setShowVolunteerModal(false);
+                setPendingAction(null);
+                setAcceptSla(false);
+              }
+            }}
+          />
+          
+          {/* Modal Content */}
+          <div className="relative w-full max-w-md bg-white dark:bg-[#22211e] rounded-2xl border border-slate-205 dark:border-slate-800 p-6 shadow-2xl z-10 animate-fade-in flex flex-col overflow-hidden max-h-[90vh]">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="font-serif font-bold text-lg text-slate-850 dark:text-slate-100 flex items-center gap-2">
+                🤝 Volunteer as a Responder
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowVolunteerModal(false);
+                  setPendingAction(null);
+                  setAcceptSla(false);
+                }}
+                disabled={volunteeringLoading}
+                className="text-slate-400 hover:text-slate-650 dark:hover:text-slate-200 transition-colors p-1 rounded-lg"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            
+            <div className="flex-1 overflow-y-auto py-4 space-y-4 pr-1 scrollbar-thin max-h-[55vh]">
+              <div className="bg-amber-500/10 border border-amber-500/20 text-amber-800 dark:text-amber-400 rounded-xl p-4 flex gap-3">
+                <TimerIcon className="w-6 h-6 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="font-bold text-xs md:text-sm mb-1">24-Hour SLA Commitments</h4>
+                  <p className="text-[11px] leading-relaxed text-amber-900/80 dark:text-amber-450/80">
+                    To keep Grantha highly reliable and responsive, volunteers commit to our strict Service Level Agreement:
+                  </p>
+                </div>
+              </div>
+
+              {/* Scrollable guidelines checklist inside the modal */}
+              <div className="space-y-4 pt-1">
+                <h4 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                  Contribution Guidelines
+                </h4>
+                
+                <div className="space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 select-none">1</span>
+                    <div className="text-xs leading-relaxed text-slate-650 dark:text-slate-400">
+                      <strong className="text-slate-850 dark:text-slate-200">24-Hour Claim SLA:</strong> Once you claim a query, you commit to submitting a step-by-step resolution within 24 hours. Unresolved claims are automatically returned to the public pool.
+                    </div>
+                  </div>
+                  
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 select-none">2</span>
+                    <div className="text-xs leading-relaxed text-slate-650 dark:text-slate-400">
+                      <strong className="text-slate-850 dark:text-slate-200">Provide Clear Markdown:</strong> Detail your step-by-step resolution using rich markdown, clean code snippets, and helpful links. Answers must be high quality and accurate.
+                    </div>
+                  </div>
+                  
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 select-none">3</span>
+                    <div className="text-xs leading-relaxed text-slate-650 dark:text-slate-400">
+                      <strong className="text-slate-850 dark:text-slate-200">Review & Upvote:</strong> Vet your peers' answers to raise their confidence score. Collaborate and build trust in the Grantha community.
+                    </div>
+                  </div>
+
+                  <div className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-primary-100 dark:bg-primary-950 text-primary-700 dark:text-primary-300 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 select-none">4</span>
+                    <div className="text-xs leading-relaxed text-slate-650 dark:text-slate-400">
+                      <strong className="text-slate-850 dark:text-slate-200">Reputation & Levels:</strong> Earn reputation points and accepted answers to climb ranks (Level 1 to Level 4) and unlock premium badges like Fast Responder and SLA Champion!
+                    </div>
+                  </div>
+                </div>
+              </div>
+              
+              <div className="pt-2">
+                <label className="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={acceptSla}
+                    onChange={(e) => setAcceptSla(e.target.checked)}
+                    className="mt-1 w-4 h-4 text-primary-600 border-slate-350 rounded focus:ring-primary-500 cursor-pointer"
+                  />
+                  <span className="text-xs text-slate-700 dark:text-slate-350 leading-normal">
+                    I have read and agree to the 24-Hour SLA Policy and wish to volunteer as a responder on the platform.
+                  </span>
+                </label>
+              </div>
+            </div>
+            
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowVolunteerModal(false);
+                  setPendingAction(null);
+                  setAcceptSla(false);
+                }}
+                disabled={volunteeringLoading}
+                className="px-4 py-2 border border-slate-300 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-sm font-semibold transition-all"
+              >
+                Cancel
+              </button>
+              
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!acceptSla) {
+                    toast.warning('You must accept the conditions to volunteer.');
+                    return;
+                  }
+                  setVolunteeringLoading(true);
+                  try {
+                    await volunteerAsResponder();
+                    updateUser({ isVolunteer: true });
+                    toast.success('Thank you for volunteering! Answering unlocked.');
+                    setShowVolunteerModal(false);
+                    setAcceptSla(false);
+                    
+                    // Dispatch the volunteer success custom event to trigger Layout's analytics tooltip
+                    window.dispatchEvent(new CustomEvent('volunteer-success'));
+                    
+                    // Resume the pending action
+                    if (pendingAction) {
+                      const action = pendingAction;
+                      setPendingAction(null);
+                      if (action.type === 'claim') {
+                        handleClaimQuery(action.queryId, true);
+                      } else if (action.type === 'take') {
+                        handleTakeQuestion(true);
+                      } else if (action.type === 'answer') {
+                        handleSubmitAnswer(action.queryId, true);
+                      }
+                    }
+                  } catch (err) {
+                    toast.error(err.response?.data?.error || 'Failed to register as volunteer.');
+                  } finally {
+                    setVolunteeringLoading(false);
+                  }
+                }}
+                disabled={!acceptSla || volunteeringLoading}
+                className="px-5 py-2 bg-primary-650 hover:bg-primary-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition-all shadow-sm"
+              >
+                {volunteeringLoading ? 'Registering...' : 'Accept & Volunteer'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -413,60 +1059,154 @@ function QueryCard({
   onClaimQuery, onUnclaimQuery, onStartEdit,
   isEditing, editForm, onEditFormChange, onSaveEdit, onCancelEdit,
   similarQueries,
-  submitting, currentUser
+  submitting, currentUser, onFacingToggle,
+  isHighlighted
 }) {
   const assignedToId = query.assignedTo ? (query.assignedTo._id || query.assignedTo) : null;
   const isAssignedToCurrentUser = currentUser && assignedToId && assignedToId === (currentUser._id || currentUser.id);
   const isOwnedByCurrentUser = currentUser && query.createdBy && (query.createdBy._id || query.createdBy) === (currentUser._id || currentUser.id);
   const isClosed = query.status === 'closed';
-  const canClaim = !isClosed && !assignedToId && currentUser && !isOwnedByCurrentUser;
+  const canClaim = !isClosed && !assignedToId && currentUser && currentUser.role !== 'admin' && !isOwnedByCurrentUser;
   const canRelease = !isClosed && isAssignedToCurrentUser;
   const isEditSubmitting = submitting === 'edit-' + query._id;
 
   return (
-    <div id={`query-card-${query._id}`} className={`card transition-all ${isClosed ? 'opacity-60' : ''}`}>
+    <div 
+      id={`query-card-${query._id}`} 
+      className={`bg-white dark:bg-[#22211e] rounded-xl border p-5 shadow-[0_1px_3px_0_rgb(0_0_0/0.06)] hover:shadow-[0_4px_12px_0_rgb(0_0_0/0.08)] hover:border-slate-300 dark:hover:border-slate-700 transition-all duration-200 ${
+        isClosed ? 'opacity-70' : ''
+      } ${
+        isHighlighted 
+          ? 'ring-2 ring-primary-500/80 border-primary-500/80 bg-primary-50/10 dark:bg-primary-950/20 scale-[1.01]' 
+          : 'border-slate-200 dark:border-slate-800'
+      }`}
+    >
       {/* Header — always visible */}
-      <div className="flex items-start gap-3 cursor-pointer" onClick={onToggle}>
+      <div className="flex items-start gap-4 cursor-pointer" onClick={onToggle}>
         <div className="flex-1 min-w-0">
           <div className="flex items-start gap-2 flex-wrap">
-            <h3 className="font-medium text-slate-900 leading-snug">{query.title}</h3>
-            <span className={`badge text-xs shrink-0 ${query.status === 'open' ? 'badge-blue' : query.status === 'claimed' ? 'badge-yellow' : query.status === 'answered' ? 'badge-green' : 'badge-gray'}`}>{query.status}</span>
-            <SlaBadge expiresAt={query.expiresAt} />
+            <h3 className="font-serif font-bold text-slate-850 dark:text-slate-100 text-lg leading-snug">
+              {query.title}
+            </h3>
+            <span className={`badge text-xs shrink-0 px-2.5 py-0.5 rounded-full font-medium ${
+              query.status === 'open' 
+                ? 'badge-blue' 
+                : query.status === 'claimed' 
+                ? 'badge-yellow' 
+                : query.status === 'answered' 
+                ? 'badge-green' 
+                : 'badge-gray'
+            }`}>
+              {query.status}
+            </span>
+            <SlaBadge expiresAt={query.expiresAt} status={query.status} />
             <UnansweredBadge createdAt={query.createdAt} answerCount={query.answerCount} status={query.status} />
+            {(!isClosed && (query.escalationCount > 0 || (Date.now() - new Date(query.createdAt)) >= 12 * 60 * 60 * 1000)) && (
+              <span className="badge bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-0.5 animate-pulse">
+                <FlameIcon className="w-3.5 h-3.5 inline-block text-amber-500 animate-pulse mr-0.5" /> Double Rep Active
+              </span>
+            )}
+            {(!isClosed && query.skipCount >= 3) && (
+              <span className="badge bg-red-500/10 text-red-600 dark:text-red-450 border border-red-500/20 text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-0.5">
+                <CriticalIcon className="w-3.5 h-3.5 inline-block text-red-500 mr-0.5" /> Escalated to Admin
+              </span>
+            )}
           </div>
-          <div className="flex flex-wrap gap-1.5 mt-2">
+          
+          <div className="flex flex-wrap gap-2 mt-3 items-center">
             {(query.tags || []).map(tag => (
-              <span key={tag} className="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">#{tag}</span>
+              <span key={tag} className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-2.5 py-0.5 rounded-full">
+                #{tag}
+              </span>
             ))}
-            <span className="text-xs text-slate-400">by {query.createdBy?.name || 'Unknown'}</span>
-            <span className="text-xs text-slate-400">· {query.answerCount || 0} answer{query.answerCount !== 1 ? 's' : ''}</span>
-            {query.escalationCount > 0 && <span className="text-xs text-red-500">· ⚠�� escalated {query.escalationCount}x</span>}
+            <span className="text-xs text-slate-400 dark:text-slate-500 flex items-center gap-1.5 flex-wrap">
+              by <span className="font-medium text-slate-500 dark:text-slate-400">{query.createdBy?.name || 'Unknown'}</span>
+              {getVolunteerLevel(query.createdBy) && (
+                <span className={`px-1.5 py-px rounded-full text-[8px] font-bold border uppercase tracking-wider select-none ${getVolunteerLevel(query.createdBy).badgeClass}`} title={`${getVolunteerLevel(query.createdBy).name} (Level ${getVolunteerLevel(query.createdBy).level})`}>
+                  {getVolunteerLevel(query.createdBy).icon} Lvl {getVolunteerLevel(query.createdBy).level}
+                </span>
+              )}
+            </span>
+            <span className="text-xs text-slate-400 dark:text-slate-500">·</span>
+            <span className="text-xs text-slate-400 dark:text-slate-500">
+              {query.answerCount || 0} answer{query.answerCount !== 1 ? 's' : ''}
+            </span>
+            {!isClosed && (
+              <>
+                <span className="text-xs text-slate-400 dark:text-slate-500">·</span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onFacingToggle(query._id);
+                  }}
+                  disabled={!currentUser || isOwnedByCurrentUser || currentUser?.role === 'admin'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all duration-200 ${
+                    query.facingUsers?.includes(currentUser?._id || currentUser?.id)
+                      ? 'bg-amber-500/15 text-amber-600 border-amber-500/30 dark:bg-amber-600/20 dark:text-amber-400 dark:border-amber-550/30'
+                      : (isOwnedByCurrentUser || currentUser?.role === 'admin')
+                      ? 'bg-slate-100 dark:bg-[#191816] border-slate-200/50 dark:border-slate-800/50 text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60'
+                      : 'bg-slate-50 border-slate-205 text-slate-650 hover:bg-slate-100 hover:border-slate-350 dark:bg-[#191816] dark:border-slate-800/80 dark:text-slate-400 dark:hover:bg-slate-800'
+                  }`}
+                  title={
+                    !currentUser 
+                      ? "Sign in to signal you face this issue"
+                      : currentUser?.role === 'admin'
+                      ? "Admins cannot signal 'facing' on queries"
+                      : isOwnedByCurrentUser
+                      ? "You cannot signal 'facing' on your own query"
+                      : "I'm facing this issue as well"
+                  }
+                >
+                  <span>🙋‍♂️ +{query.facingCount || 0}</span>
+                </button>
+              </>
+            )}
+            {query.escalationCount > 0 && (
+              <>
+                <span className="text-xs text-slate-400 dark:text-slate-500">·</span>
+                <span className="text-xs text-red-500 font-semibold flex items-center gap-0.5">
+                  <WarningIcon className="w-3.5 h-3.5 inline-block text-orange-500 mr-0.5" /> escalated {query.escalationCount}x
+                </span>
+              </>
+            )}
           </div>
         </div>
+        
         {!isExpanded && assignedToId && (
-          <div className="shrink-0">
-            {isAssignedToCurrentUser
-              ? <span className="badge bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs">🎯 Claimed by You</span>
-              : <span className="badge bg-amber-50 text-amber-700 border border-amber-200 text-xs">🔒 {query.assignedTo?.name}</span>}
+          <div className="shrink-0 self-center">
+            {isAssignedToCurrentUser ? (
+              <span className="badge bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20 text-xs font-semibold px-2.5 py-1 flex items-center">
+                <TargetIcon className="w-3.5 h-3.5 inline-block text-indigo-700 dark:text-indigo-400 mr-1" /> Claimed by You
+              </span>
+            ) : (
+              <span className="badge bg-amber-50 text-amber-700 border border-amber-250 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20 text-xs font-semibold px-2.5 py-1">
+                🔒 {query.assignedTo?.name}
+              </span>
+            )}
           </div>
         )}
       </div>
 
       {/* Expanded content */}
       {isExpanded && (
-        <div className="mt-4" onClick={e => e.stopPropagation()}>
+        <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800" onClick={e => e.stopPropagation()}>
 
           {isEditing ? (
             // ─── Edit Mode ────────────────────────────────────────────────────
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Edit Title</label>
-                <input type="text" value={editForm.title}
+                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">Edit Title</label>
+                <input 
+                  type="text" 
+                  value={editForm.title}
                   onChange={e => onEditFormChange({ ...editForm, title: e.target.value })}
-                  className="input text-sm" maxLength={200} />
+                  className="input text-sm" 
+                  maxLength={200} 
+                />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Edit Description</label>
+                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">Edit Description</label>
                 <RichTextEditor
                   value={editForm.description}
                   onChange={val => onEditFormChange({ ...editForm, description: val })}
@@ -474,109 +1214,241 @@ function QueryCard({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Edit Tags</label>
+                <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-1.5">Edit Tags</label>
                 <TagInput tags={editForm.tags} onChange={tags => onEditFormChange({ ...editForm, tags })} />
               </div>
-              <div className="flex gap-2">
-                <button onClick={onSaveEdit} disabled={isEditSubmitting}
-                  className="btn-primary text-sm py-1.5 disabled:opacity-50">
+              <div className="flex gap-2.5 pt-2">
+                <button 
+                  onClick={onSaveEdit} 
+                  disabled={isEditSubmitting}
+                  className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold transition-all duration-150 disabled:opacity-50"
+                >
                   {isEditSubmitting ? 'Saving...' : 'Save Changes'}
                 </button>
-                <button onClick={onCancelEdit} className="btn-outline text-sm py-1.5">Cancel</button>
+                <button 
+                  onClick={onCancelEdit} 
+                  className="px-4 py-2 border border-slate-300 dark:border-slate-850 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl text-sm font-semibold transition-all duration-150"
+                >
+                  Cancel
+                </button>
               </div>
             </div>
           ) : (
             // ─── View Mode ───────────────────────────────────────────────────
             <>
-              <SlaWarningBanner expiresAt={query.expiresAt} />
+              <SlaWarningBanner expiresAt={query.expiresAt} status={query.status} />
 
-              <div className="bg-slate-50 rounded-lg p-4 mb-4 border border-slate-100">
-                <p className="text-sm font-medium text-slate-700 mb-1.5">Description</p>
-                <MarkdownContent content={query.description} />
+              <div className="bg-slate-50 dark:bg-[#191816] rounded-xl p-4 md:p-5 mb-4 border border-slate-100 dark:border-slate-800/60 mt-3">
+                <p className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-2.5">
+                  Description
+                </p>
+                <div className="text-slate-800 dark:text-slate-200 text-sm prose dark:prose-invert max-w-none leading-relaxed">
+                  <MarkdownContent content={query.description} />
+                </div>
               </div>
 
               {/* Action buttons */}
-              <div className="flex flex-wrap gap-2 mb-4">
-                {canClaim && <button onClick={onClaimQuery} className="btn-primary text-sm py-1.5">🎯 Claim to Answer</button>}
-                {canRelease && <button onClick={onUnclaimQuery} className="btn-outline text-sm py-1.5">✖ Release Claim</button>}
-                {isOwnedByCurrentUser && !isClosed && (
-                  <button onClick={onStartEdit} className="btn-outline text-sm py-1.5">✏ Edit Query</button>
+              <div className="flex flex-wrap gap-2.5 mb-5 items-center">
+                {canClaim && (
+                  <button onClick={onClaimQuery} className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-xl text-sm font-semibold transition-all duration-150 shadow-sm flex items-center gap-1">
+                    <TargetIcon className="w-4 h-4 text-white" /> Claim to Answer
+                  </button>
+                )}
+                {canRelease && (
+                  <button onClick={onUnclaimQuery} className="px-4 py-2 border border-red-200 dark:border-red-950 text-red-650 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-xl text-sm font-semibold transition-all duration-150 flex items-center gap-1">
+                    <CloseIcon className="w-4 h-4 text-red-650" /> Release Claim
+                  </button>
                 )}
                 {isOwnedByCurrentUser && !isClosed && (
-                  <span className="text-xs text-slate-400 self-center">You asked this</span>
+                  <button onClick={onStartEdit} className="px-4 py-2 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-sm font-semibold transition-all duration-150 flex items-center gap-1">
+                    <EditIcon className="w-4 h-4 text-slate-500" /> Edit Query
+                  </button>
+                )}
+                {isOwnedByCurrentUser && !isClosed && (
+                  <span className="text-xs text-slate-400 dark:text-slate-500 font-medium italic select-none">
+                    (You asked this query)
+                  </span>
                 )}
               </div>
 
+              {/* Similar Queries Jaccard overlaps */}
+              {similarQueries && similarQueries.length > 0 && (
+                <div className="mb-6 bg-slate-50/50 dark:bg-[#191816]/30 rounded-xl p-4 border border-slate-100 dark:border-slate-800/40">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+                    💡 Similar Community Queries
+                  </p>
+                  <div className="space-y-2.5">
+                    {similarQueries.map(sim => (
+                      <div key={sim._id} className="text-xs flex items-center justify-between gap-3">
+                        <span className="text-slate-700 dark:text-slate-300 font-medium truncate">
+                          {sim.title}
+                        </span>
+                        <span className={`badge shrink-0 text-[10px] ${
+                          sim.status === 'open' 
+                            ? 'badge-blue' 
+                            : sim.status === 'claimed' 
+                            ? 'badge-yellow' 
+                            : sim.status === 'answered' 
+                            ? 'badge-green' 
+                            : 'badge-gray'
+                        }`}>
+                          {sim.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Answers */}
               {query.answers && query.answers.length > 0 && (
-                <div className="space-y-3 mb-4">
-                  <p className="text-sm font-semibold text-slate-700">{query.answers.length} Answer{query.answers.length !== 1 ? 's' : ''}</p>
+                <div className="space-y-4 mb-6">
+                  <p className="text-sm font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                    <ChatIcon /> {query.answers.length} Answer{query.answers.length !== 1 ? 's' : ''} Submitted
+                  </p>
+                  
                   {query.answers.map(answer => {
                     const conf = getConfidenceInfo(answer.confidenceScore || 0);
                     return (
-                    <div key={answer._id} className={`bg-white border rounded-lg p-4 ${answer.isAccepted ? 'border-emerald-300 ring-1 ring-emerald-100' : 'border-slate-200'}`}>
-                      <div className="flex items-start gap-3">
-                        {/* Confidence bar */}
-                        <div className="flex flex-col items-center gap-1.5 shrink-0 w-10">
-                          <span className={`text-xs font-medium ${conf.textColor}`} title={`Confidence: ${conf.label}`}>{conf.label}</span>
-                          <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                            <div className={`${conf.color} h-full rounded-full transition-all`} style={{ width: `${conf.pct}%` }} />
-                          </div>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-2">
-                            <div className="flex-1 flex items-center gap-2 flex-wrap">
-                              <span className="font-medium text-sm text-slate-800">{answer.userId?.name || 'Anonymous'}</span>
-                              <span className="text-xs text-slate-400">{answer.userId?.reputation || 0} rep</span>
-                              {answer.isAccepted ? (
-                                <span className="badge badge-green text-xs">✓ Accepted</span>
-                              ) : answer.isVetted ? (
-                                <span className="badge bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs px-2 py-0.5 rounded-full flex items-center gap-0.5 font-medium">
-                                  🟢 Verified
-                                </span>
-                              ) : (
-                                <span className="badge bg-amber-50 text-amber-700 border border-amber-200 text-xs px-2 py-0.5 rounded-full flex items-center gap-0.5 font-medium">
-                                  🟡 Unverified
-                                </span>
-                              )}
+                      <div 
+                        key={answer._id} 
+                        className={`bg-white dark:bg-[#22211e] border rounded-xl p-4 transition-all ${
+                          answer.isAccepted 
+                            ? 'border-emerald-400 dark:border-emerald-800 ring-2 ring-emerald-50 dark:ring-emerald-950/20' 
+                            : 'border-slate-200 dark:border-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-start gap-4">
+                          
+                          {/* Confidence bar & label */}
+                          <div className="flex flex-col items-center gap-1 shrink-0 w-12 mr-1 text-center">
+                            <span className={`text-[10px] font-bold uppercase tracking-wider ${conf.textColor}`} title={`Confidence: ${conf.label}`}>
+                              {conf.label}
+                            </span>
+                            <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
+                              <div className={`${conf.color} h-full rounded-full transition-all duration-300`} style={{ width: `${conf.pct}%` }} />
                             </div>
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <button onClick={() => onUpvoteAnswer(answer._id)} className="text-xs text-slate-400 hover:text-primary-600">▲ {answer.upvotes || 0}</button>
-                              {!answer.isVetted && currentUser && (currentUser.role === 'admin' || currentUser.reputation >= 100) && (
-                                <button onClick={() => onVetAnswer(answer._id)} className="text-xs text-indigo-600 hover:text-indigo-700 font-medium">Verify 🪄</button>
-                              )}
-                              {isOwnedByCurrentUser && !answer.isAccepted && !query.resolvedFAQ && (
-                                <button onClick={() => onAcceptAnswer(answer._id)} className="text-xs text-emerald-600 hover:text-emerald-700 font-medium">Accept</button>
-                              )}
-                              {(isOwnedByCurrentUser || (currentUser && currentUser.role === 'admin')) && (
-                                <button onClick={() => onRequestFAQ(answer._id, query._id, query)} className="text-xs text-primary-600 hover:text-primary-700 font-medium">📋 Request to Add to FAQ</button>
-                              )}
+                            <span className="text-[10px] text-slate-400 dark:text-slate-500 font-semibold">{conf.pct}% score</span>
+                          </div>
+
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-bold text-xs md:text-sm text-slate-800 dark:text-slate-100">
+                                  {answer.userId?.name || 'Anonymous User'}
+                                </span>
+                                {getVolunteerLevel(answer.userId) && (
+                                  <span className={`px-1.5 py-px rounded-full text-[8px] font-bold border uppercase tracking-wider select-none ${getVolunteerLevel(answer.userId).badgeClass}`} title={`${getVolunteerLevel(answer.userId).name} (Level ${getVolunteerLevel(answer.userId).level})`}>
+                                    {getVolunteerLevel(answer.userId).icon} Lvl {getVolunteerLevel(answer.userId).level}
+                                  </span>
+                                )}
+                                <span className="text-[11px] text-slate-400 dark:text-slate-500 font-semibold px-2 py-0.5 bg-slate-50 dark:bg-[#191816] rounded-md border border-slate-100 dark:border-slate-850 select-none">
+                                  {answer.userId?.reputation || 0} Rep
+                                </span>
+                                {getUserBadges(answer.userId).map(badge => (
+                                  <span key={badge.id} className="text-xs shrink-0 select-none cursor-help" title={`${badge.name}: ${badge.desc}`}>
+                                    {badge.icon}
+                                  </span>
+                                ))}
+                                
+                                {answer.isAccepted ? (
+                                  <span className="badge badge-green text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-0.5">
+                                    <CheckIcon className="w-3.5 h-3.5 text-emerald-600 mr-0.5" /> Accepted
+                                  </span>
+                                ) : answer.isVetted ? (
+                                  <span className="badge bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20 text-xs px-2.5 py-0.5 rounded-full font-medium flex items-center">
+                                    <ShieldCheckIcon className="w-3.5 h-3.5 text-emerald-600 mr-0.5" /> Verified
+                                  </span>
+                                ) : (
+                                  <span className="badge bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20 text-xs px-2.5 py-0.5 rounded-full font-medium flex items-center">
+                                    <HourglassIcon className="w-3.5 h-3.5 text-amber-600 mr-0.5" /> Unverified
+                                  </span>
+                                )}
+                              </div>
+                              
+                              <div className="flex items-center gap-3">
+                                {currentUser?.role === 'admin' ? (
+                                  <div className="text-xs bg-slate-50 dark:bg-[#191816] border border-slate-200 dark:border-slate-800 text-slate-450 px-2 py-1 rounded-lg flex items-center gap-1 font-semibold select-none" title="Admins cannot upvote answers">
+                                    <ChevronUpIcon /> {answer.upvotes || 0}
+                                  </div>
+                                ) : (
+                                  <button 
+                                    onClick={() => onUpvoteAnswer(answer._id)} 
+                                    className="text-xs bg-slate-50 dark:bg-[#191816] hover:bg-primary-50 dark:hover:bg-primary-950/20 border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-primary-600 px-2 py-1 rounded-lg transition-all duration-150 flex items-center gap-1 font-semibold"
+                                    title={currentUser ? 'Upvote answer' : 'Sign in to upvote'}
+                                  >
+                                    <ChevronUpIcon /> {answer.upvotes || 0}
+                                  </button>
+                                )}
+                                
+                                {!answer.isVetted && currentUser && (currentUser.role === 'admin' || currentUser.reputation >= 100) && (
+                                  <button 
+                                    onClick={() => onVetAnswer(answer._id)} 
+                                    className="text-xs text-primary-600 dark:text-primary-400 hover:underline font-semibold flex items-center"
+                                  >
+                                    Verify <WandIcon />
+                                  </button>
+                                )}
+                                
+                                {isOwnedByCurrentUser && !answer.isAccepted && !query.resolvedFAQ && (
+                                  <button 
+                                    onClick={() => onAcceptAnswer(answer._id)} 
+                                    className="text-xs text-emerald-600 dark:text-emerald-400 hover:underline font-semibold flex items-center"
+                                  >
+                                    Accept <CheckIcon className="w-3.5 h-3.5 text-emerald-650 ml-0.5" />
+                                  </button>
+                                )}
+                                
+                                {(isOwnedByCurrentUser || (currentUser && currentUser.role === 'admin')) && (
+                                  <button 
+                                    onClick={() => onRequestFAQ(answer._id, query._id, query)} 
+                                    className="text-[11px] text-primary-600 dark:text-primary-400 hover:underline font-semibold flex items-center gap-0.5"
+                                  >
+                                    <ClipboardIcon /> FAQ Request
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            
+                            <div className="text-slate-700 dark:text-slate-350 text-xs md:text-sm prose dark:prose-invert max-w-none leading-relaxed mt-2.5">
+                              <MarkdownContent content={answer.content} />
                             </div>
                           </div>
-                          <MarkdownContent content={answer.content} />
+
                         </div>
                       </div>
-                    </div>);
+                    );
                   })}
                 </div>
               )}
 
               {/* Answer input */}
-              {!isClosed && (!currentUser || (currentUser && !isOwnedByCurrentUser)) && (
-                <div>
-                  <p className="text-sm font-medium text-slate-700 mb-2">Your Answer</p>
-                  <RichTextEditor value={answerContent} onChange={onAnswerChange} placeholder="Write your answer here..." />
+              {!isClosed && query.status !== 'answered' && (!currentUser || (currentUser && !isOwnedByCurrentUser && currentUser.role !== 'admin')) && (
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1">
+                    <EditIcon /> Your Answer
+                  </p>
+                  <RichTextEditor 
+                    value={answerContent} 
+                    onChange={onAnswerChange} 
+                    placeholder="Write a step-by-step resolution, using Markdown formats..." 
+                  />
                   <div className="flex justify-end mt-3">
-                    <button onClick={onSubmitAnswer} disabled={submitting === query._id || !answerContent?.trim()}
-                      className="btn-primary text-sm py-2 disabled:opacity-50">
-                      {submitting === query._id ? 'Submitting...' : 'Submit Answer'}
+                    <button 
+                      onClick={onSubmitAnswer} 
+                      disabled={submitting === query._id || !answerContent?.trim()}
+                      className="px-5 py-2.5 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold transition-all duration-150"
+                    >
+                      {submitting === query._id ? 'Submitting Answer...' : 'Submit Answer'}
                     </button>
                   </div>
                 </div>
               )}
 
               {isClosed && (
-                <div className="bg-slate-100 rounded-lg px-4 py-3 text-sm text-slate-500 text-center">✓ This query has been closed</div>
+                <div className="bg-slate-100/70 dark:bg-[#191816] rounded-xl px-4 py-3 text-xs md:text-sm text-slate-500 dark:text-slate-400 text-center font-medium border border-slate-200/50 dark:border-slate-850 flex items-center justify-center gap-1.5 mt-3">
+                  <CheckIcon className="w-4 h-4 text-emerald-650 mr-1" /> This query has been successfully resolved and closed.
+                </div>
               )}
             </>
           )}
