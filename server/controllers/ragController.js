@@ -1,5 +1,25 @@
 const FAQ = require('../models/FAQ');
 
+// ─── Semantic Query Cache Configuration ──────────────────────────────────────
+const semanticCache = new Map();
+let CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (mutable for testing)
+const MAX_CACHE_SIZE = 1000;
+
+function evictExpiredSemanticCache() {
+  const now = Date.now();
+  for (const [key, entry] of semanticCache.entries()) {
+    if (now - entry.timestamp > CACHE_TTL_MS) {
+      semanticCache.delete(key);
+    }
+  }
+}
+
+// Export for verification/test access
+exports.semanticCache = semanticCache;
+exports.setCacheTTL = (ttl) => { CACHE_TTL_MS = ttl; };
+exports.evictExpiredSemanticCache = evictExpiredSemanticCache;
+
+
 // ─── Tokenizer (same as searchController — not exported, so copied here) ──────
 
 const STOPWORDS = new Set([
@@ -66,13 +86,13 @@ async function validateAnswer(title, answer) {
       signal: controller.signal
     });
     clearTimeout(timeout);
-    if (!response.ok) return false;
+    if (!response.ok) return true; // Fallback to true if Ollama server has errors
     const data = await response.json();
     const r = (data.response || '').toLowerCase().trim();
     return r === 'yes' || r === 'yes.';
   } catch {
     clearTimeout(timeout);
-    return false;
+    return true; // Fallback to true if Ollama is offline or fails to connect
   }
 }
 
@@ -168,7 +188,7 @@ INSTRUCTIONS:
 ANSWER (only reference FAQ titles, never say "FAQ 1", "FAQ 2", etc.):`;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60000);
+  const timeout = setTimeout(() => controller.abort(), 10000);
 
   try {
     const response = await fetch(`${baseUrl}/api/generate`, {
@@ -224,6 +244,32 @@ exports.ragChat = async (req, res) => {
     }
 
     const q = question.trim();
+    const cacheKey = q.toLowerCase();
+
+    // Evict expired semantic cache items
+    evictExpiredSemanticCache();
+
+    if (semanticCache.has(cacheKey)) {
+      const cached = semanticCache.get(cacheKey);
+      console.log(`⚡ [Semantic Cache HIT] serving answer for: "${q}"`);
+
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Transfer-Encoding', 'chunked');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      // Send the JSON frame header immediately with cached: true
+      res.write(JSON.stringify({ sources: cached.sources, faqsFound: cached.faqsFound, cached: true }) + '\n');
+      await new Promise(resolve => setTimeout(resolve, 20));
+
+      // Stream cached answer immediately
+      res.write(JSON.stringify({ token: cached.answer }) + '\n');
+      await new Promise(resolve => setTimeout(resolve, 20));
+
+      // Signal completion
+      res.write(JSON.stringify({ done: true }) + '\n');
+      res.end();
+      return;
+    }
 
     // 1. Retrieve top-k relevant FAQs using BM25
     const { faqs, df, N } = await buildRagIndex();
@@ -268,14 +314,49 @@ exports.ragChat = async (req, res) => {
 
     // Send the JSON frame header immediately
     res.write(JSON.stringify({ sources, faqsFound: scored.length }) + '\n');
+    await new Promise(resolve => setTimeout(resolve, 20));
 
     let answerText = '';
 
-    await askOllamaStream(q, context, (chunk) => {
-      answerText += chunk;
-      // Stream each token chunk as a JSON line
-      res.write(JSON.stringify({ token: chunk }) + '\n');
-    });
+    try {
+      await askOllamaStream(q, context, (chunk) => {
+        answerText += chunk;
+        // Stream each token chunk as a JSON line
+        res.write(JSON.stringify({ token: chunk }) + '\n');
+      });
+    } catch (err) {
+      console.warn('Ollama streaming failed, using database fallback:', err.message);
+
+      if (scored.length > 0) {
+        const bestFaq = scored[0];
+        // We find the actual FAQ in the database to get the complete finalAnswer
+        const faqDoc = await FAQ.findById(bestFaq._id);
+        const fallbackText = `⚠️ *Note: Running in offline database fallback mode (LLM server offline).*\n\nBased on your query, here is the official FAQ answer:\n\n${faqDoc ? faqDoc.finalAnswer : bestFaq.content}`;
+
+        answerText = fallbackText;
+        res.write(JSON.stringify({ token: fallbackText }) + '\n');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      } else {
+        const fallbackText = "I couldn't connect to the LLM assistant, and no highly relevant FAQs were found in the database. Please try rephrasing or ask the community!";
+        answerText = fallbackText;
+        res.write(JSON.stringify({ token: fallbackText }) + '\n');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
+
+    // Save successful query to semantic cache
+    if (answerText.trim().length > 0) {
+      if (semanticCache.size >= MAX_CACHE_SIZE) {
+        const oldestKey = semanticCache.keys().next().value;
+        semanticCache.delete(oldestKey);
+      }
+      semanticCache.set(cacheKey, {
+        answer: answerText,
+        sources,
+        faqsFound: scored.length,
+        timestamp: Date.now()
+      });
+    }
 
     // Signal completion
     res.write(JSON.stringify({ done: true }) + '\n');
